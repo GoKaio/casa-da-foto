@@ -46,13 +46,14 @@ function showToast(message, type = 'success') {
     container.style.cssText = `
       position: fixed;
       top: 24px;
-      right: 24px;
+      right: 1rem;
       z-index: 99999;
       display: flex;
       flex-direction: column;
       gap: 10px;
-      max-width: 380px;
+      max-width: min(380px, calc(100vw - 2rem));
     `;
+    container.setAttribute('role', 'status');
     document.body.appendChild(container);
   }
 
@@ -375,6 +376,30 @@ document.addEventListener('DOMContentLoaded', () => {
   atualizarHeaderStatus();
 
   function atualizarHeaderStatus() {
+    const studioClient = document.querySelector('.studio-client');
+    if (studioClient && (isClient || isAdmin || isFoto)) {
+      const id = isClient
+        ? sessionStorage.getItem('cliente_galeria_id') || '1'
+        : localStorage.getItem('ultima_galeria_id') || '1';
+      const gallery = `id=${encodeURIComponent(id)}`;
+      studioClient.href = `/escolha-fotos.html?${gallery}${isClient ? '' : '&previa=true'}`;
+      studioClient.textContent = isClient ? 'Minhas fotos' : 'Prévia da seleção';
+      const footer = document.querySelector('.studio-footer nav');
+      const delivery = footer.querySelector('a[href="/login.html"]');
+      delivery.href = `/entrega.html?${gallery}`;
+      delivery.textContent = 'Entrega de fotos';
+      if (isClient && !isAdmin && !isFoto) {
+        footer.querySelector('a[href="/projetos.html"]').hidden = true;
+        footer.querySelector('a[href="/admin-login.html"]').hidden = true;
+      }
+      const logout = document.createElement('button');
+      logout.type = 'button';
+      logout.textContent = 'Sair';
+      logout.addEventListener('click', logoutUsuario);
+      footer.appendChild(logout);
+      return;
+    }
+
     const navRight = document.querySelector('.nav-links-right');
     if (!navRight) return;
 
@@ -733,10 +758,19 @@ document.addEventListener('DOMContentLoaded', () => {
   // ============================================================================
   // 3. TELA: ESCOLHA DE FOTOS (escolha-fotos.html)
   // ============================================================================
-  const gridFotos = document.querySelector('.proofing-cards-grid') || document.getElementById('photosGrid');
+  const gridFotos = document.querySelector('.proofing-cards-grid');
+  let salvandoSelecaoCliente = false;
   if (gridFotos) {
     let fotosGlobais = [];
+    let totaisGaleria;
+    const tabsProof = document.querySelectorAll('.proofing-tabs-row .tab-filter-btn');
+    const searchPhotoInput = document.querySelector('.photo-search-input-pill input');
+    const selectOrdem = document.getElementById('selectOrdemFotosCliente');
+    let filtroAtual = 'todas';
     const galId = new URLSearchParams(window.location.search).get('galeria_id') || new URLSearchParams(window.location.search).get('id') || sessionStorage.getItem('cliente_galeria_id') || '1';
+    const escaparTextoFoto = text => String(text ?? '').replace(/[&"<]/g, char => ({
+      '&': '&amp;', '"': '&quot;', '<': '&lt;'
+    })[char]);
 
     async function carregarFotos() {
       try {
@@ -744,6 +778,7 @@ document.addEventListener('DOMContentLoaded', () => {
           fetch(`/api/galeria/${galId}/fotos`),
           fetch(`/api/galeria/${galId}`)
         ]);
+        if (!resFotos.ok || !resGal.ok) throw new Error('Falha ao carregar galeria');
         const data = await resFotos.json();
         const galData = await resGal.json();
         window.galeriaDataCliente = galData;
@@ -830,10 +865,12 @@ document.addEventListener('DOMContentLoaded', () => {
           `;
         }
 
-        atualizarMetricas(data.totais, galData);
+        totaisGaleria = data.totais;
+        atualizarMetricas(totaisGaleria, galData);
         aplicarOrdenacaoERenderizar();
-      } catch (err) {
-        console.error('Erro ao buscar fotos:', err);
+      } catch {
+        gridFotos.innerHTML = '<div class="proofing-state">Não foi possível carregar as fotos. <button type="button">Tentar novamente</button></div>';
+        gridFotos.querySelector('button').addEventListener('click', carregarFotos, { once: true });
       }
     }
 
@@ -841,6 +878,14 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!totais) return;
       const valorFotoExtra = (galData && galData.valor_foto_extra != null) ? parseFloat(galData.valor_foto_extra) : 25.0;
       const totalExtrasReais = (totais.extra || 0) * valorFotoExtra;
+      const restante = Math.max(0, totais.limite_pacote - totais.pacote);
+      const selecionadas = totais.pacote + totais.extra;
+      const subtitulo = document.querySelector('.summary-subtitle');
+      if (subtitulo) subtitulo.textContent = `${selecionadas} ${selecionadas === 1 ? 'foto escolhida' : 'fotos escolhidas'}`;
+      const resumoRestante = document.getElementById('summaryPackageRemaining');
+      if (resumoRestante) resumoRestante.textContent = restante
+        ? `Restam ${restante} ${restante === 1 ? 'vaga' : 'vagas'} no pacote.`
+        : 'Pacote completo.';
 
       // Cards de métricas superiores
       const metricCards = document.querySelectorAll('.selection-metrics-grid .metric-card');
@@ -850,7 +895,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const num1 = metricCards[1].querySelector('.metric-number');
         if (num1) num1.textContent = totais.pacote;
         const num2 = metricCards[2].querySelector('.metric-number');
-        if (num2) num2.textContent = Math.max(0, totais.limite_pacote - totais.pacote);
+        if (num2) num2.textContent = restante;
         const num3 = metricCards[3].querySelector('.metric-number');
         if (num3) num3.textContent = totais.extra;
       }
@@ -881,7 +926,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (chipsLists.length > 0) {
         const pacotes = fotosGlobais.filter(f => f.status === 'pacote');
         chipsLists[0].innerHTML = pacotes.length > 0
-          ? pacotes.map(f => `<span class="photo-chip">${f.numero}</span>`).join(' ')
+          ? pacotes.map(f => `<span class="photo-chip">${escaparTextoFoto(f.numero)}</span>`).join(' ')
           : '<span style="font-size:0.75rem; color:#888;">Nenhuma foto no pacote.</span>';
       }
 
@@ -889,7 +934,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (chipsLists.length > 1) {
         const extras = fotosGlobais.filter(f => f.status === 'extra');
         chipsLists[1].innerHTML = extras.length > 0
-          ? extras.map(f => `<span class="photo-chip">${f.numero}</span>`).join(' ')
+          ? extras.map(f => `<span class="photo-chip">${escaparTextoFoto(f.numero)}</span>`).join(' ')
           : '<span style="font-size:0.75rem; color:#888;">Nenhuma foto extra.</span>';
       }
 
@@ -901,7 +946,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (totais.pacote >= totais.limite_pacote) {
           mSub.textContent = 'Pacote completo! Pronto para enviar ✈';
         } else {
-          mSub.textContent = `Faltam ${Math.max(0, totais.limite_pacote - totais.pacote)} fotos no pacote`;
+          mSub.textContent = `Restam ${restante} ${restante === 1 ? 'vaga' : 'vagas'} no pacote`;
         }
       }
       const legPacote = document.getElementById('legendTextPacote');
@@ -936,7 +981,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const meta = document.getElementById('txtMetaExibidas');
       if (meta) meta.textContent = `${fotos.length} de ${fotosGlobais.length} fotos exibidas`;
 
-      gridFotos.innerHTML = fotos.map((f, idx) => {
+      gridFotos.innerHTML = fotos.map(f => {
         const isPacote = f.status === 'pacote';
         const isExtra = f.status === 'extra';
         const tagStatus = isPacote ? 'No pacote' : isExtra ? 'Extra' : 'Disponível';
@@ -949,13 +994,13 @@ document.addEventListener('DOMContentLoaded', () => {
           : '';
 
         return `
-          <div class="proofing-card ${isPacote ? 'card-selected-pacote' : isExtra ? 'card-selected-extra' : ''}" data-id="${f.id}" data-status="${f.status}" data-numero="${(f.numero || '').toLowerCase()}">
+          <div class="proofing-card ${isPacote ? 'card-selected-pacote' : isExtra ? 'card-selected-extra' : ''}" data-id="${f.id}" data-status="${f.status}" data-numero="${escaparTextoFoto(f.numero)}">
             <div class="proofing-thumb-wrapper">
-              <img src="${f.arquivo}" alt="${f.numero}" onclick="abrirLightbox('${f.arquivo}', '${f.numero}', ${f.id})" onerror="this.onerror=null; this.src='assets/logo/logo.png';" style="cursor: pointer;" loading="lazy">
+              <img src="${escaparTextoFoto(f.arquivo)}" alt="${escaparTextoFoto(f.numero)}" onerror="this.onerror=null; this.src='/assets/logo/logo.png';" loading="lazy">
               <!-- Marca d'água oficial protetora -->
               <div class="watermark-overlay" title="Casa da Foto Studio - Marca d'água"></div>
               ${floatingPillHtml}
-              <button type="button" class="thumb-zoom-icon" onclick="abrirLightbox('${f.arquivo}', '${f.numero}', ${f.id})" title="Ampliar foto em alta resolução">
+              <button type="button" class="thumb-zoom-icon" aria-label="Ampliar ${escaparTextoFoto(f.numero)}" title="Ampliar foto">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
                   <circle cx="11" cy="11" r="8"></circle>
                   <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
@@ -966,12 +1011,13 @@ document.addEventListener('DOMContentLoaded', () => {
             </div>
             <div class="proofing-card-content">
               <div class="proofing-card-top-info">
-                <span class="photo-number-label">${f.numero}</span>
+                <span class="photo-number-label">${escaparTextoFoto(f.numero)}</span>
                 <span class="photo-status-tag ${statusClass}">${tagStatus}</span>
               </div>
               <div class="proof-actions-dual">
                 <button type="button" 
                   class="btn-proof-toggle ${isPacote ? 'active-pacote' : ''}" 
+                  data-choice="pacote" aria-pressed="${isPacote}" ${window.galeriaBloqueadaCliente ? 'disabled' : ''}
                   onclick="mudarStatusFoto(${f.id}, '${isPacote ? 'nao_selecionada' : 'pacote'}')"
                   title="${isPacote ? 'Remover do pacote' : 'Incluir foto no pacote'}">
                   <span class="toggle-icon">${isPacote ? '✓' : '+'}</span>
@@ -979,6 +1025,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 </button>
                 <button type="button" 
                   class="btn-proof-toggle ${isExtra ? 'active-extra' : ''}" 
+                  data-choice="extra" aria-pressed="${isExtra}" ${window.galeriaBloqueadaCliente ? 'disabled' : ''}
                   onclick="mudarStatusFoto(${f.id}, '${isExtra ? 'nao_selecionada' : 'extra'}')"
                   title="${isExtra ? 'Remover dos extras' : 'Escolher como foto extra'}">
                   <span class="toggle-icon">${isExtra ? '★' : '+'}</span>
@@ -992,9 +1039,12 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function aplicarOrdenacaoERenderizar() {
-      const selectOrdem = document.getElementById('selectOrdemFotosCliente');
-      const val = selectOrdem ? selectOrdem.value : 'padrao';
-      let lista = [...fotosGlobais];
+      const val = selectOrdem.value;
+      const query = searchPhotoInput.value.trim().toLowerCase();
+      const lista = fotosGlobais.filter(f =>
+        (filtroAtual === 'todas' || f.status === filtroAtual) &&
+        (f.numero || '').toLowerCase().includes(query)
+      );
 
       if (val === 'decrescente') {
         lista.sort((a, b) => (b.numero || '').localeCompare(a.numero || '', undefined, { numeric: true }));
@@ -1010,92 +1060,78 @@ document.addEventListener('DOMContentLoaded', () => {
       renderizarCardsFotos(lista);
     }
 
-    // Seletor de ordenação
-    const selectOrdem = document.getElementById('selectOrdemFotosCliente');
-    if (selectOrdem) {
-      selectOrdem.addEventListener('change', aplicarOrdenacaoERenderizar);
-    }
+    gridFotos.addEventListener('click', event => {
+      const thumb = event.target.closest('.proofing-thumb-wrapper');
+      if (!thumb) return;
+      const foto = fotosGlobais.find(f => f.id == thumb.closest('.proofing-card').dataset.id);
+      if (!foto) return;
+      thumb.querySelector('button').focus({ preventScroll: true });
+      abrirLightbox(foto.arquivo, foto.numero, foto.id);
+    });
+    selectOrdem.addEventListener('change', aplicarOrdenacaoERenderizar);
+    searchPhotoInput.addEventListener('input', aplicarOrdenacaoERenderizar);
+    tabsProof.forEach(btn => {
+      btn.addEventListener('click', () => {
+        filtroAtual = btn.dataset.filter;
+        tabsProof.forEach(tab => {
+          tab.classList.toggle('active', tab === btn);
+          tab.setAttribute('aria-pressed', String(tab === btn));
+        });
+        aplicarOrdenacaoERenderizar();
+      });
+    });
 
-    // Passos do topo
-    const pill1 = document.getElementById('pillPasso1');
-    const pill2 = document.getElementById('pillPasso2');
-    if (pill1) {
-      pill1.addEventListener('click', () => {
-        pill1.className = 'step-pill-active';
-        if (pill2) pill2.className = 'step-pill-inactive';
-        gridFotos.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const steps = [document.getElementById('pillPasso1'), document.getElementById('pillPasso2')];
+    steps.forEach((button, index) => {
+      button.addEventListener('click', () => {
+        steps.forEach(step => {
+          step.className = step === button ? 'step-pill-active' : 'step-pill-inactive';
+          step.setAttribute('aria-pressed', String(step === button));
+        });
+        const target = index === 0 ? searchPhotoInput : document.getElementById('btnEnviarSelecao');
+        target.scrollIntoView({ block: 'center' });
+        target.focus({ preventScroll: true });
       });
-    }
-    if (pill2) {
-      pill2.addEventListener('click', () => {
-        pill2.className = 'step-pill-active';
-        if (pill1) pill1.className = 'step-pill-inactive';
-        const sidebar = document.querySelector('.proofing-sidebar-summary') || document.getElementById('btnEnviarSelecao');
-        if (sidebar) sidebar.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      });
-    }
+    });
 
     window.mudarStatusFoto = async function(id, novoStatus) {
-      if (window.galeriaBloqueadaCliente) {
-        showToast('🔒 A seleção foi enviada e está bloqueada para análise pelo fotógrafo. Aguarde a liberação caso precise ajustar.', 'warning');
-        return;
-      }
+      if (window.galeriaBloqueadaCliente || salvandoSelecaoCliente) return false;
+      const item = fotosGlobais.find(foto => foto.id == id);
+      if (!item) return false;
+      const activeChoice = document.activeElement?.closest('.btn-proof-toggle')?.dataset.choice;
+      salvandoSelecaoCliente = true;
+      gridFotos.setAttribute('aria-busy', 'true');
       try {
-        const itemLocal = fotosGlobais.find(f => f.id == id);
-        if (itemLocal) {
-          itemLocal.status = novoStatus;
-          window.fotosGlobaisCliente = fotosGlobais;
-        }
         const res = await fetch(`/api/galeria/${galId}/fotos/${id}/status`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ status: novoStatus })
         });
-        const d = await res.json();
-        if (d.success) {
-          const txt = novoStatus === 'pacote' ? 'adicionada ao Pacote' : novoStatus === 'extra' ? 'marcada como Extra' : 'removida da seleção';
-          showToast(`Foto ${txt}!`);
-          carregarFotos();
-        } else {
-          showToast(d.error || 'A seleção está bloqueada no momento.', 'warning');
-          carregarFotos();
+        const result = await res.json();
+        if (!res.ok || !result.success) {
+          showToast('Não foi possível atualizar a seleção. Tente novamente.', 'error');
+          if (res.status === 403) await carregarFotos();
+          return false;
         }
-      } catch (err) {
-        showToast('Erro ao atualizar seleção.', 'error');
+
+        item.status = result.status;
+        totaisGaleria.pacote = result.pacote;
+        totaisGaleria.extra = result.extra;
+        atualizarMetricas(totaisGaleria, window.galeriaDataCliente);
+        aplicarOrdenacaoERenderizar();
+        if (activeChoice) {
+          const action = gridFotos.querySelector(`[data-id="${id}"] [data-choice="${activeChoice}"]`);
+          (action || document.querySelector('.proofing-tabs-row .active'))?.focus({ preventScroll: true });
+        }
+        return true;
+      } catch {
+        showToast('Erro de conexão ao atualizar a seleção.', 'error');
+        return false;
+      } finally {
+        salvandoSelecaoCliente = false;
+        gridFotos.removeAttribute('aria-busy');
       }
     };
-
-    // Filtros de Abas: Todas, Fotos do pacote, Fotos extras, Não selecionadas
-    const tabsProof = document.querySelectorAll('.proofing-tabs-row .tab-filter-btn');
-    tabsProof.forEach(btn => {
-      btn.addEventListener('click', () => {
-        tabsProof.forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        const txt = btn.textContent.toLowerCase();
-        let filtro = 'todas';
-        if (txt.includes('pacote')) filtro = 'pacote';
-        else if (txt.includes('extra')) filtro = 'extra';
-        else if (txt.includes('não') || txt.includes('nao')) filtro = 'nao_selecionada';
-
-        const cards = gridFotos.querySelectorAll('.proofing-card');
-        cards.forEach(c => {
-          c.style.display = (filtro === 'todas' || c.getAttribute('data-status') === filtro) ? 'block' : 'none';
-        });
-      });
-    });
-
-    // Busca dinâmica pelo número da foto
-    const searchPhotoInput = document.querySelector('.photo-search-input-pill input');
-    if (searchPhotoInput) {
-      searchPhotoInput.addEventListener('input', (e) => {
-        const q = e.target.value.toLowerCase().trim();
-        const cards = gridFotos.querySelectorAll('.proofing-card');
-        cards.forEach(c => {
-          const num = c.getAttribute('data-numero') || '';
-          c.style.display = (!q || num.includes(q)) ? 'block' : 'none';
-        });
-      });
-    }
 
     // Botão Enviar Seleção ao Fotógrafo (Abre modal oficial de confirmação)
     const btnEnviar = document.getElementById('btnEnviarSelecao');
@@ -3110,324 +3146,281 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
 
 
 
-  // ============================================================================
-  // 6. FORMULÁRIO DE CONTATO (index.html)
-  // ============================================================================
-  const contactCard = document.querySelector('.contact-hero-card');
-  if (contactCard && !document.getElementById('formContatoSite')) {
-    const contactForm = document.createElement('form');
-    contactForm.id = 'formContatoSite';
-    contactForm.style.marginTop = '1rem';
-    contactForm.innerHTML = `
-      <div style="display:flex; flex-direction:column; gap:0.6rem;">
-        <input type="text" id="contatoNome" placeholder="Seu nome" required style="width:100%; padding:0.55rem 0.85rem; border-radius:8px; border:1px solid #D8CAB9; font-size:0.84rem;">
-        <input type="tel" id="contatoTel" placeholder="WhatsApp / Telefone" required style="width:100%; padding:0.55rem 0.85rem; border-radius:8px; border:1px solid #D8CAB9; font-size:0.84rem;">
-        <textarea id="contatoMsg" placeholder="Como podemos ajudar no seu ensaio?" rows="2" required style="width:100%; padding:0.55rem 0.85rem; border-radius:8px; border:1px solid #D8CAB9; font-size:0.84rem; resize:none;"></textarea>
-        <button type="submit" style="background:#352319; color:#FFF; border:none; border-radius:9999px; padding:0.6rem; font-size:0.84rem; font-weight:600; cursor:pointer; transition: background 0.2s;">
-          Enviar mensagem →
-        </button>
-      </div>
+  // Site público: contato, portfólio e pacotes
+  const studioFormHost = document.getElementById('studioContactForm');
+  if (studioFormHost) {
+    studioFormHost.innerHTML = `
+      <form id="formContatoSite" class="studio-form">
+        <fieldset>
+          <div id="studioContactContext" class="studio-contact-context" hidden>
+            <span></span><button type="button" class="studio-btn">Remover pacote</button>
+          </div>
+          <label>Nome <input name="nome" id="contatoNome" autocomplete="name" required minlength="2" maxlength="100"></label>
+          <label>Telefone ou WhatsApp <input type="tel" name="telefone" autocomplete="tel" required maxlength="20"></label>
+          <label>Mensagem <textarea name="mensagem" rows="3" required maxlength="1800"></textarea></label>
+          <button type="submit" class="studio-btn studio-btn-primary">Enviar mensagem</button>
+        </fieldset>
+        <p role="status"></p>
+      </form>
     `;
+    const form = studioFormHost.querySelector('form');
+    const fieldset = form.querySelector('fieldset');
+    const formStatus = form.querySelector('[role="status"]');
+    const contactContext = document.getElementById('studioContactContext');
+    const message = form.elements.mensagem;
+    let interest = '';
 
-    contactForm.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const nome = document.getElementById('contatoNome').value;
-      const telefone = document.getElementById('contatoTel').value;
-      const mensagem = document.getElementById('contatoMsg').value;
-
-      try {
-        const res = await fetch('/api/contato', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ nome, telefone, mensagem })
-        });
-        const d = await res.json();
-        if (d.success) {
-          showToast('🎉 Mensagem enviada e salva com sucesso!');
-          contactForm.reset();
-        }
-      } catch (err) {
-        showToast('Erro ao enviar mensagem.', 'error');
-      }
-    });
-
-    contactCard.appendChild(contactForm);
-  }
-
-  // ============================================================================
-  // 7. CARREGAMENTO DINÂMICO E CONTROLES DA PÁGINA INICIAL (index.html)
-  // ============================================================================
-  const heroCatRow = document.getElementById('heroCategoriesRow');
-  const carouselCardsGrid = document.getElementById('carouselCardsGrid');
-  const carouselFilterPills = document.getElementById('carouselFilterPills');
-
-  // Carrega os textos configurados pelo Admin na Home
-  carregarTextosCustomizadosHome();
-
-  async function carregarTextosCustomizadosHome() {
-    try {
-      const res = await fetch('/api/site/textos');
-      const t = await res.json();
-      if (!t) return;
-
-      const setTxt = (id, val) => {
-        const el = document.getElementById(id);
-        if (el && val) el.textContent = val;
-      };
-
-      setTxt('heroTag', t.hero_tag);
-      setTxt('heroTitle', t.hero_titulo);
-      setTxt('heroDescription', t.hero_descricao);
-      setTxt('headerBrandSlogan', t.header_slogan);
-      setTxt('contactCardTitle', t.contato_titulo);
-      setTxt('contactCardDesc', t.contato_descricao);
-      setTxt('aboutTag', t.sobre_tag);
-      setTxt('aboutTitle', t.sobre_titulo);
-      setTxt('aboutText', t.sobre_texto);
-
-      // WhatsApp no Hero
-      const btnWhats = document.getElementById('btnHeroWhatsApp');
-      if (btnWhats) {
-        const num = (t.contato_whatsapp || '11987654321').replace(/\D/g, '');
-        btnWhats.href = `https://wa.me/55${num}?text=Ol%C3%A1%2C+gostaria+de+informações+sobre+os+ensaios+do+estúdio!`;
-        btnWhats.target = '_blank';
-      }
-    } catch (e) {
-      console.log('Textos padrão mantidos:', e);
-    }
-  }
-
-  // Controles do Carrossel (Anterior / Próximo)
-  const btnAnt = document.getElementById('btnAnterior');
-  const btnProx = document.getElementById('btnProximo');
-  if (btnAnt && carouselCardsGrid) {
-    btnAnt.addEventListener('click', () => {
-      carouselCardsGrid.scrollBy({ left: -360, behavior: 'smooth' });
-    });
-  }
-  if (btnProx && carouselCardsGrid) {
-    btnProx.addEventListener('click', () => {
-      carouselCardsGrid.scrollBy({ left: 360, behavior: 'smooth' });
-    });
-  }
-
-  // Botão Fale Conosco na Home
-  const btnFale = document.getElementById('btnFaleConosco');
-  if (btnFale) {
-    btnFale.addEventListener('click', (e) => {
-      e.preventDefault();
-      const inputNome = document.getElementById('contatoNome');
-      if (inputNome) {
-        inputNome.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        setTimeout(() => inputNome.focus(), 400);
-      } else {
-        abrirModalOrcamento('Contato com o Estúdio');
-      }
-    });
-  }
-
-  if (heroCatRow || carouselCardsGrid) {
-    carregarDadosSitePublico();
-  }
-
-  async function carregarDadosSitePublico() {
-    try {
-      const resCat = await fetch('/api/site/categorias');
-      const categorias = await resCat.json();
-
-      if (heroCatRow) {
-        if (categorias && categorias.length > 0) {
-          heroCatRow.innerHTML = categorias.map(c => 
-            `<button type="button" class="tag-badge" onclick="filtrarFotosPorCategoria('${c.nome}')" style="cursor:pointer; background:#FAF5EE; color:#6B5546; border:1px solid #D8CAB9; padding:0.4rem 1rem; font-size:0.84rem; font-weight:600; border-radius:9999px;">${c.nome}</button>`
-          ).join(' ');
-        } else {
-          heroCatRow.innerHTML = `
-            <span class="empty-site-hint" style="font-size: 0.82rem; color: #8C7B6D; font-style: italic;">
-              Novos ensaios e categorias em breve.
-            </span>
-          `;
-        }
-      }
-
-      if (carouselFilterPills) {
-        if (categorias && categorias.length > 0) {
-          carouselFilterPills.innerHTML = `
-            <button type="button" class="select-filter-pill active-pill" data-cat="Todas" style="cursor:pointer; background:#352319; color:#FFF; border-color:#352319;">Todas</button>
-            ${categorias.map(c => `<button type="button" class="select-filter-pill" data-cat="${c.nome}" style="cursor:pointer;">${c.nome}</button>`).join(' ')}
-          `;
-
-          carouselFilterPills.querySelectorAll('button').forEach(btn => {
-            btn.addEventListener('click', () => {
-              carouselFilterPills.querySelectorAll('button').forEach(b => {
-                b.style.backgroundColor = '#FAF6F0';
-                b.style.color = '#5C4A3E';
-                b.style.borderColor = '#D8CAB9';
-              });
-              btn.style.backgroundColor = '#352319';
-              btn.style.color = '#FFFFFF';
-              btn.style.borderColor = '#352319';
-              filtrarFotosCarrossel(btn.dataset.cat);
-            });
-          });
-        } else {
-          carouselFilterPills.innerHTML = '';
-        }
-      }
-
-      filtrarFotosCarrossel('Todas');
-
-    } catch (err) {
-      console.error('Erro ao carregar dados do site:', err);
-    }
-  }
-
-  window.filtrarFotosPorCategoria = function(cat) {
-    const section = document.getElementById('destaques');
-    if (section) section.scrollIntoView({ behavior: 'smooth' });
-    filtrarFotosCarrossel(cat);
-  };
-
-  async function filtrarFotosCarrossel(categoria) {
-    if (!carouselCardsGrid) return;
-    try {
-      const url = (categoria && categoria !== 'Todas') ? `/api/site/fotos?categoria=${encodeURIComponent(categoria)}` : '/api/site/fotos';
-      const res = await fetch(url);
-      const fotos = await res.json();
-
-      if (fotos && fotos.length > 0) {
-        carouselCardsGrid.innerHTML = fotos.map(f => `
-          <div class="kanban-item-card" style="padding: 0; overflow: hidden; border-radius: 16px; border: 1px solid #E8DDD0; background: #FFF; box-shadow: 0 4px 12px rgba(45,29,20,0.06);">
-            <div style="position: relative; height: 260px; overflow: hidden; cursor: pointer;" onclick="abrirLightbox('${f.arquivo}', '${f.titulo}')">
-              <img src="${f.arquivo}" alt="${f.titulo}" style="width: 100%; height: 100%; object-fit: cover; transition: transform 0.4s ease;" onmouseover="this.style.transform='scale(1.05)'" onmouseout="this.style.transform='scale(1)'">
-              <span class="tag-badge" style="position: absolute; top: 12px; left: 12px; background: rgba(53, 35, 25, 0.85); color: #FAF5EE; backdrop-filter: blur(4px); border: none; font-size: 0.72rem; padding: 0.3rem 0.8rem;">
-                ${f.categoria_nome}
-              </span>
-            </div>
-            <div style="padding: 1.1rem 1.25rem;">
-              <h3 style="font-size: 1.05rem; font-weight: 700; color: #2D1D14; margin-bottom: 0.25rem;">${f.titulo}</h3>
-              <span style="font-size: 0.78rem; color: #8C7B6D;">Ensaio Estúdio Casa da Foto</span>
-            </div>
-          </div>
-        `).join('');
-      } else {
-        carouselCardsGrid.innerHTML = `
-          <div class="empty-site-banner" style="grid-column: 1 / -1; width: 100%; text-align: center; padding: 3.5rem 1.5rem; background: #FAF5EE; border: 1.5px dashed #D8CAB9; border-radius: 18px;">
-            <span style="font-size: 2.2rem; display: block; margin-bottom: 0.5rem;">📷</span>
-            <strong style="display: block; font-size: 1.15rem; color: #2D1D14; margin-bottom: 0.35rem;">Novas fotos e ensaios em breve</strong>
-            <span style="color: #7A6A5E; font-size: 0.88rem; display: block;">Estamos preparando novos ensaios com muito carinho.</span>
-          </div>
-        `;
-      }
-    } catch (err) {
-      console.error('Erro ao filtrar fotos:', err);
-    }
-  }
-
-  // ============================================================================
-  // 8. TELA: PACOTES DE ENSAIO (pacotes.html)
-  // ============================================================================
-  const pacotesSection = document.getElementById('nossosPacotes') || document.getElementById('gridPacotesSite');
-  if (pacotesSection) {
-    let pacotesSiteCache = [];
-
-    async function carregarPacotesSite() {
-      const grid = document.getElementById('gridPacotesSite');
-      if (!grid) return;
-
-      try {
-        const res = await fetch('/api/site/pacotes');
-        pacotesSiteCache = await res.json();
-
-        renderizarPacotesSite(pacotesSiteCache);
-      } catch (err) {
-        console.error('Erro ao carregar pacotes:', err);
-      }
+    function limparInteresse() {
+      interest = '';
+      contactContext.hidden = true;
+      message.required = true;
     }
 
-    function renderizarPacotesSite(lista) {
-      const grid = document.getElementById('gridPacotesSite');
-      if (!grid) return;
+    contactContext.querySelector('button').addEventListener('click', () => {
+      limparInteresse();
+      message.focus();
+    });
 
-      if (!lista || lista.length === 0) {
-        grid.innerHTML = `
-          <div style="grid-column: 1 / -1; width: 100%; text-align: center; padding: 4rem 1.5rem; background: #FAF5EE; border: 1.5px dashed #D8CAB9; border-radius: 18px;">
-            <span style="font-size: 2.5rem; display: block; margin-bottom: 0.5rem;">🎁</span>
-            <strong style="display: block; font-size: 1.25rem; color: #2D1D14; margin-bottom: 0.4rem;">Novos pacotes de ensaio em breve</strong>
-            <p style="color: #6B5E55; font-size: 0.9rem; max-width: 480px; margin: 0 auto; line-height: 1.5;">Entre em contato conosco para conhecer nossas opções personalizadas.</p>
-          </div>
-        `;
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (fieldset.disabled) return;
+      const data = Object.fromEntries(new FormData(form));
+      const nome = data.nome.trim();
+      const telefone = data.telefone.trim();
+      const texto = data.mensagem.trim();
+      if (nome.length < 2 || !telefone || (!interest && !texto)) {
+        formStatus.dataset.error = 'true';
+        formStatus.textContent = 'Preencha seu nome, telefone e mensagem.';
         return;
       }
 
-      grid.innerHTML = lista.map(p => `
-        <article class="package-card" data-titulo="${(p.titulo || '').toLowerCase()}" data-descricao="${(p.descricao || '').toLowerCase()}">
-          <div class="package-card-thumb">
-            <img src="${p.imagem || 'assets/logo/logo.png'}" alt="${p.titulo}" onerror="this.src='assets/logo/logo.png'">
-          </div>
-          <div class="package-card-content">
-            <h3 class="package-card-title">${p.titulo}</h3>
-            <span class="preview-pill-tag" style="background:#FAF5EE; color:#8C5F35; border:1px solid #D8CAB9; font-weight:700; font-size:0.75rem; margin:0 0 8px 0; align-self: flex-start;">
-              ${p.valor || 'Sob consulta'}
-            </span>
-            <p class="package-card-desc">
-              ${p.descricao || 'Atendimento acolhedor, cenários preparados e fotos em alta resolução.'}
-            </p>
-            <a href="javascript:void(0)" class="btn-consultar-valores" onclick="abrirModalOrcamento('${(p.titulo || 'Pacote de Ensaio').replace(/'/g, "\\'")}')">
-              Consultar valores
-            </a>
-          </div>
-        </article>
-      `).join('');
-    }
-
-    function filtrarPacotes(termo) {
-      termo = termo.toLowerCase().trim();
-      const cards = document.querySelectorAll('#gridPacotesSite .package-card');
-      cards.forEach(card => {
-        const title = card.getAttribute('data-titulo') || '';
-        const desc = card.getAttribute('data-descricao') || '';
-        if (termo === 'todos' || termo === 'ensaio familiar' && (title.includes('família') || title.includes('familia')) || title.includes(termo) || desc.includes(termo)) {
-          card.style.display = 'flex';
-        } else {
-          card.style.display = 'none';
+      fieldset.disabled = true;
+      formStatus.dataset.error = 'false';
+      formStatus.textContent = 'Enviando mensagem…';
+      try {
+        const resposta = await fetch('/api/contato', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            nome, telefone,
+            mensagem: interest ? `Interesse no pacote ${interest}.\n${texto}`.trim() : texto
+          })
+        });
+        const data = await resposta.json();
+        if (!resposta.ok || !data.success) {
+          formStatus.dataset.error = 'true';
+          formStatus.textContent = data.error || 'Não foi possível enviar. Tente novamente.';
+          return;
         }
-      });
-    }
-
-    const heroPills = document.querySelectorAll('.hero-pills-row .pill-btn');
-    heroPills.forEach(pill => {
-      pill.addEventListener('click', () => {
-        heroPills.forEach(p => p.classList.remove('active-pill'));
-        pill.classList.add('active-pill');
-        const cat = pill.textContent.trim().toLowerCase();
-        filtrarPacotes(cat);
-        const targetSec = document.getElementById('nossosPacotes');
-        if (targetSec) targetSec.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      });
+        form.reset();
+        limparInteresse();
+        formStatus.textContent = 'Mensagem recebida. O estúdio entrará em contato pelo telefone informado.';
+      } catch {
+        formStatus.dataset.error = 'true';
+        formStatus.textContent = 'Não foi possível enviar. Verifique a conexão e tente novamente.';
+      } finally {
+        fieldset.disabled = false;
+      }
     });
 
-    const secPills = document.querySelectorAll('.packages-filter-pills .filter-pill');
-    secPills.forEach(pill => {
-      pill.addEventListener('click', () => {
-        secPills.forEach(p => { p.style.background = '#FAF6F0'; p.style.color = '#5C4A3E'; });
-        pill.style.background = '#352319';
-        pill.style.color = '#FFFFFF';
-        const cat = pill.textContent.trim().toLowerCase();
-        filtrarPacotes(cat);
-      });
-    });
+    fetch('/api/site/textos')
+      .then(res => res.ok ? res.json() : {})
+      .then(textos => {
+        const ids = {
+          heroTag: 'hero_tag', heroTitle: 'hero_titulo', heroDescription: 'hero_descricao',
+          headerBrandSlogan: 'header_slogan', contactCardTitle: 'contato_titulo',
+          contactCardDesc: 'contato_descricao', aboutTag: 'sobre_tag',
+          aboutTitle: 'sobre_titulo', aboutText: 'sobre_texto'
+        };
+        for (const [id, key] of Object.entries(ids)) {
+          const el = document.getElementById(id);
+          if (el && textos[key]) el.textContent = textos[key];
+        }
+        const whatsapp = document.getElementById('btnHeroWhatsApp');
+        let number = String(textos.contato_whatsapp || '').replace(/\D/g, '');
+        if (/^\d{10,11}$/.test(number)) number = '55' + number;
+        if (/^55\d{10,11}$/.test(number)) {
+          whatsapp.href = `https://wa.me/${number}?text=${encodeURIComponent('Olá, gostaria de informações sobre os ensaios do estúdio!')}`;
+          whatsapp.hidden = false;
+        }
+      })
+      .catch(() => {});
 
-    const btnFalePacotes = document.getElementById('btnFaleConoscoPacotes');
-    if (btnFalePacotes) {
-      btnFalePacotes.addEventListener('click', (e) => {
-        e.preventDefault();
-        abrirModalOrcamento('Informações Gerais de Pacotes');
-      });
+    async function carregarListaStudio(url) {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error('Falha ao carregar a lista');
+      const lista = await res.json();
+      if (!Array.isArray(lista)) throw new Error('Resposta inválida');
+      return lista;
     }
 
-    carregarPacotesSite();
+    function criarFiltrosStudio(group, labels, onFilter) {
+      const buttons = labels.map((label, index) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'studio-filter';
+        button.textContent = label;
+        button.setAttribute('aria-pressed', String(index === 0));
+        button.addEventListener('click', () => {
+          buttons.forEach(b => b.setAttribute('aria-pressed', String(b === button)));
+          onFilter(index);
+        });
+        return button;
+      });
+      group.replaceChildren(...buttons);
+    }
+
+    function mostrarErroStudio(status, texto, retry) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'studio-btn';
+      button.textContent = 'Tentar novamente';
+      button.addEventListener('click', retry);
+      status.replaceChildren(texto, button);
+      status.hidden = false;
+    }
+
+    const carousel = document.getElementById('carouselCardsGrid');
+    if (carousel) {
+      const status = document.getElementById('studioPhotoStatus');
+      const controls = document.getElementById('carouselControls');
+      const range = document.getElementById('carouselRange');
+      const prev = document.getElementById('btnAnterior');
+      const next = document.getElementById('btnProximo');
+
+      function atualizarCarrossel() {
+        const width = carousel.clientWidth;
+        const left = carousel.scrollLeft;
+        const right = left + width;
+        const cards = Array.from(carousel.children);
+        const first = cards.findIndex(card => card.offsetLeft + card.offsetWidth > left + 2);
+        const last = cards.findLastIndex(card => card.offsetLeft < right - 2);
+        controls.hidden = carousel.scrollWidth - width < 2;
+        prev.disabled = left < 2;
+        next.disabled = carousel.scrollWidth - right < 2;
+        range.textContent = first < 0 ? '' : `${first + 1}–${last + 1} de ${cards.length} fotos`;
+      }
+
+      function moverCarrossel(direction) {
+        const step = carousel.children[1]?.offsetLeft;
+        if (step) carousel.scrollBy({
+          left: step * direction,
+          behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+        });
+      }
+
+      prev.addEventListener('click', () => moverCarrossel(-1));
+      next.addEventListener('click', () => moverCarrossel(1));
+      carousel.addEventListener('scroll', atualizarCarrossel, { passive: true });
+      new ResizeObserver(atualizarCarrossel).observe(carousel);
+
+      async function carregarPortfolio() {
+        status.textContent = 'Carregando portfólio…';
+        try {
+          const [fotos, categorias] = await Promise.all([
+            carregarListaStudio('/api/site/fotos'),
+            carregarListaStudio('/api/site/categorias').catch(() => [])
+          ]);
+          const nomes = [...new Set([
+            ...categorias.map(c => c.nome),
+            ...fotos.map(f => f.categoria_nome)
+          ].filter(Boolean))];
+          const filtros = document.getElementById('carouselFilterPills');
+          function render(index) {
+            const visiveis = index ? fotos.filter(f => f.categoria_nome === nomes[index - 1]) : fotos;
+            const ampliadas = visiveis.map(f => ({ arquivo: f.arquivo, numero: f.titulo }));
+            carousel.replaceChildren(...visiveis.map((foto, position) => {
+              const card = document.createElement('button');
+              card.type = 'button';
+              card.className = 'studio-photo';
+              card.innerHTML = '<img alt="" loading="lazy" decoding="async"><strong></strong><span></span>';
+              const img = card.querySelector('img');
+              img.src = foto.arquivo;
+              img.addEventListener('error', () => { img.src = '/assets/logo/logo.png'; }, { once: true });
+              card.querySelector('strong').textContent = foto.titulo || 'Fotografia do estúdio';
+              card.querySelector('span').textContent = foto.categoria_nome || '';
+              card.addEventListener('click', () => abrirLightbox(foto.arquivo, foto.titulo, null, ampliadas, position));
+              return card;
+            }));
+            status.hidden = visiveis.length > 0;
+            status.textContent = index ? 'Ainda não há fotos nesta categoria.' : 'Novas fotos serão publicadas aqui.';
+            carousel.scrollLeft = 0;
+            atualizarCarrossel();
+          }
+
+          if (fotos.length && nomes.length) criarFiltrosStudio(filtros, ['Todas', ...nomes], render);
+          render(0);
+        } catch {
+          mostrarErroStudio(status, 'Não foi possível carregar o portfólio.', carregarPortfolio);
+        }
+      }
+
+      carregarPortfolio();
+    }
+
+    const packages = document.getElementById('gridPacotesSite');
+    if (packages) {
+      const status = document.getElementById('studioPackageStatus');
+      const filters = document.getElementById('studioPackageFilters');
+      const categories = ['Todos', 'Família', 'Gestante', 'Bebê', 'Casal', 'Retrato'];
+      const normalizar = text => text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+      async function carregarPacotesStudio() {
+        status.textContent = 'Carregando pacotes…';
+        try {
+          const lista = await carregarListaStudio('/api/site/pacotes');
+          const cards = lista.map(pacote => {
+            const card = document.createElement('article');
+            card.className = 'studio-package';
+            card.innerHTML = `
+              <img alt="" loading="lazy" decoding="async">
+              <div class="studio-package-details">
+                <h3></h3><p class="studio-price"></p><p class="studio-package-description"></p>
+                <a href="#contato" class="studio-btn">Pedir orçamento</a>
+              </div>
+            `;
+            const img = card.querySelector('img');
+            const logo = '/assets/logo/logo.png';
+            img.src = pacote.imagem || logo;
+            img.classList.toggle('studio-package-logo', new URL(img.src).pathname === logo);
+            img.addEventListener('error', () => {
+              img.src = logo;
+              img.classList.add('studio-package-logo');
+            }, { once: true });
+            const title = pacote.titulo || 'Pacote de ensaio';
+            card.querySelector('h3').textContent = title;
+            card.querySelector('.studio-price').textContent = pacote.valor || 'Sob consulta';
+            card.querySelector('.studio-package-description').textContent = pacote.descricao || '';
+            card.querySelector('a').addEventListener('click', () => {
+              if (fieldset.disabled) return;
+              interest = title;
+              contactContext.querySelector('span').textContent = `Pacote de interesse: ${title}`;
+              contactContext.hidden = false;
+              message.required = false;
+              formStatus.textContent = '';
+              form.elements.nome.focus({ preventScroll: true });
+            });
+            return { card, terms: normalizar(`${title} ${pacote.descricao || ''}`) };
+          });
+          packages.replaceChildren(...cards.map(({ card }) => card));
+          function render(index) {
+            const term = normalizar(categories[index]);
+            cards.forEach(({ card, terms }) => { card.hidden = index !== 0 && !terms.includes(term); });
+            status.hidden = cards.some(({ card }) => !card.hidden);
+            status.textContent = index
+              ? 'Nenhum pacote nesta categoria. Você pode pedir um orçamento personalizado.'
+              : 'Em breve teremos novos pacotes. Você já pode pedir um orçamento personalizado.';
+          }
+          if (cards.length) criarFiltrosStudio(filters, categories, render);
+          render(0);
+        } catch {
+          mostrarErroStudio(status, 'Não foi possível carregar os pacotes.', carregarPacotesStudio);
+        }
+      }
+
+      carregarPacotesStudio();
+    }
   }
-
 
   // ============================================================================
   // 9. MODAIS E LIGHTBOX INTERATIVOS
@@ -3438,53 +3431,28 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
   window.lightboxCurrentIndex = 0;
   window.lightboxTecladoAtivo = false;
 
-  window.abrirLightbox = function(imgSrc, titulo, fotoId) {
-    let fotos = [];
-    const cards = document.querySelectorAll('.proofing-card');
-    const cardsVisiveis = Array.from(cards).filter(c => c.style.display !== 'none');
+  let lightboxTrigger;
 
-    // Se o cliente filtrou fotos na tela, navega entre as fotos filtradas
-    if (cardsVisiveis.length > 0 && cardsVisiveis.length < (window.fotosGlobaisCliente?.length || 0)) {
-      fotos = cardsVisiveis.map(c => {
-        const id = c.getAttribute('data-id');
-        const fotoReal = window.fotosGlobaisCliente?.find(f => f.id == id);
-        return fotoReal || {
-          id: id,
-          status: c.getAttribute('data-status') || 'nao_selecionada',
-          numero: c.querySelector('.photo-number-label')?.textContent?.trim() || c.getAttribute('data-numero') || '',
-          arquivo: c.querySelector('img')?.src || ''
-        };
-      });
-    } else if (window.fotosGlobaisCliente && window.fotosGlobaisCliente.length > 0) {
-      fotos = [...window.fotosGlobaisCliente];
-    } else if (cards.length > 0) {
-      fotos = Array.from(cards).map(c => ({
-        id: c.getAttribute('data-id'),
-        status: c.getAttribute('data-status') || 'nao_selecionada',
-        numero: c.querySelector('.photo-number-label')?.textContent?.trim() || c.getAttribute('data-numero') || '',
-        arquivo: c.querySelector('img')?.src || ''
-      }));
-    }
+  function fecharLightbox() {
+    document.getElementById('appLightbox').style.display = 'none';
+    document.body.classList.remove('lightbox-open');
+    const id = lightboxTrigger?.closest('.proofing-card')?.dataset.id;
+    const original = lightboxTrigger?.isConnected
+      ? lightboxTrigger
+      : document.querySelector(`.proofing-card[data-id="${id}"] .thumb-zoom-icon`);
+    (original || document.querySelector('.proofing-tabs-row .active'))?.focus({ preventScroll: true });
+  }
 
-    if (!fotos || fotos.length === 0) {
-      fotos = [{ id: fotoId ?? null, arquivo: imgSrc, numero: titulo || 'Foto', status: 'nao_selecionada' }];
-    }
+  window.abrirLightbox = function(imgSrc, titulo, fotoId, portfolio, position) {
+    const byId = new Map((window.fotosGlobaisCliente || []).map(f => [String(f.id), f]));
+    const visiblePhotos = Array.from(document.querySelectorAll('.proofing-card'), card => byId.get(card.dataset.id)).filter(Boolean);
+    const fotos = portfolio || (visiblePhotos.length ? visiblePhotos : [{
+      id: null, arquivo: imgSrc, numero: titulo || 'Foto', status: 'nao_selecionada'
+    }]);
 
+    lightboxTrigger = document.activeElement;
     window.lightboxFotosLista = fotos;
-
-    let idx = -1;
-    if (fotoId != null) {
-      idx = fotos.findIndex(f => f.id == fotoId);
-    }
-    if (idx === -1 && imgSrc) {
-      idx = fotos.findIndex(f => f.arquivo === imgSrc || (f.arquivo && f.arquivo.includes(imgSrc)) || (imgSrc && imgSrc.includes(f.arquivo)));
-    }
-    if (idx === -1 && titulo) {
-      idx = fotos.findIndex(f => f.numero === titulo || f.titulo === titulo);
-    }
-    if (idx === -1) idx = 0;
-
-    window.lightboxCurrentIndex = idx;
+    window.lightboxCurrentIndex = position ?? Math.max(0, fotos.findIndex(f => f.id == fotoId));
     window.renderizarConteudoLightbox();
   };
 
@@ -3494,6 +3462,9 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
       lb = document.createElement('div');
       lb.id = 'appLightbox';
       lb.className = 'lightbox-backdrop';
+      lb.setAttribute('role', 'dialog');
+      lb.setAttribute('aria-modal', 'true');
+      lb.setAttribute('aria-labelledby', 'lightboxPhotoTitle');
       document.body.appendChild(lb);
     }
 
@@ -3512,7 +3483,16 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
           e.preventDefault();
           window.navegarLightbox(1);
         } else if (e.key === 'Escape') {
-          lbEl.style.display = 'none';
+          e.preventDefault();
+          fecharLightbox();
+        } else if (e.key === 'Tab') {
+          const buttons = lbEl.querySelectorAll('button:not(:disabled)');
+          const first = buttons[0];
+          const last = buttons[buttons.length - 1];
+          if ((e.shiftKey && document.activeElement === first) || (!e.shiftKey && document.activeElement === last)) {
+            e.preventDefault();
+            (e.shiftKey ? last : first).focus();
+          }
         } else if (e.key === 'p' || e.key === 'P' || e.key === '1') {
           const fotos = window.lightboxFotosLista || [];
           const cur = fotos[window.lightboxCurrentIndex];
@@ -3561,7 +3541,9 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
     const idx = window.lightboxCurrentIndex;
     const foto = fotos[idx] || { arquivo: '', numero: 'Foto', status: 'nao_selecionada', id: null };
 
+    const previousButton = Array.from(lb.querySelectorAll('button')).indexOf(document.activeElement);
     const total = fotos.length;
+    const canSelect = foto.id != null && typeof window.mudarStatusFoto === 'function' && !window.galeriaBloqueadaCliente;
     const isPacote = foto.status === 'pacote';
     const isExtra = foto.status === 'extra';
     const tagStatus = isPacote ? '✓ Inclusa no Pacote' : isExtra ? '★ Foto Extra' : '○ Não Selecionada';
@@ -3570,15 +3552,15 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
     lb.innerHTML = `
       <div class="lightbox-container" onclick="event.stopPropagation()">
         <!-- Botão Fechar -->
-        <button type="button" class="lightbox-close-btn" onclick="document.getElementById('appLightbox').style.display='none'" title="Fechar (Esc)">✕</button>
+        <button type="button" class="lightbox-close-btn" aria-label="Fechar foto" title="Fechar (Esc)">✕</button>
 
         <!-- Barra Superior: Contador e Status da Foto Atual -->
         <div class="lightbox-top-bar">
           <div class="lightbox-meta-info">
             <span class="lightbox-counter">${total > 1 ? `Foto ${idx + 1} de ${total}` : ''}</span>
-            <span class="lightbox-photo-title">${foto.numero || foto.titulo || 'Foto'}</span>
+            <span class="lightbox-photo-title" id="lightboxPhotoTitle"></span>
           </div>
-          <span class="lightbox-status-pill ${tagClass}">${tagStatus}</span>
+          ${foto.id != null ? `<span class="lightbox-status-pill ${tagClass}">${tagStatus}</span>` : ''}
         </div>
 
         <!-- Área Central da Imagem com Setas de Navegação -->
@@ -3588,7 +3570,7 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
           ` : ''}
 
           <div class="lightbox-img-wrapper">
-            <img src="${foto.arquivo}" alt="${foto.numero || ''}" id="lightboxMainImg" onerror="this.onerror=null; this.src='assets/logo/logo.png';">
+            <img id="lightboxMainImg" alt="">
             <div class="watermark-overlay-large" title="Casa da Foto Studio - Marca d'água"></div>
           </div>
 
@@ -3598,11 +3580,11 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
         </div>
 
         <!-- Barra Inferior de Ação: SELEÇÃO RÁPIDA DENTRO DA FOTO ABERTA -->
-        ${(foto.id !== null && foto.id !== undefined) ? `
+        ${canSelect ? `
           <div class="lightbox-bottom-actions">
             <div class="lightbox-buttons-group">
               <button type="button" 
-                class="btn-lb-action ${isPacote ? 'is-active-pacote' : ''}" 
+                class="btn-lb-action ${isPacote ? 'is-active-pacote' : ''}" aria-pressed="${isPacote}"
                 onclick="window.selecionarFotoNoLightbox('${foto.id}', '${isPacote ? 'nao_selecionada' : 'pacote'}')"
                 title="${isPacote ? 'Remover do pacote' : 'Incluir foto no pacote'}">
                 <span class="btn-icon">${isPacote ? '✓' : '+'}</span>
@@ -3610,7 +3592,7 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
               </button>
 
               <button type="button" 
-                class="btn-lb-action ${isExtra ? 'is-active-extra' : ''}" 
+                class="btn-lb-action ${isExtra ? 'is-active-extra' : ''}" aria-pressed="${isExtra}"
                 onclick="window.selecionarFotoNoLightbox('${foto.id}', '${isExtra ? 'nao_selecionada' : 'extra'}')"
                 title="${isExtra ? 'Remover dos extras' : 'Escolher como foto extra'}">
                 <span class="btn-icon">${isExtra ? '★' : '+'}</span>
@@ -3626,8 +3608,17 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
       </div>
     `;
 
+    const title = foto.numero || foto.titulo || 'Foto';
+    lb.querySelector('#lightboxPhotoTitle').textContent = title;
+    const img = lb.querySelector('#lightboxMainImg');
+    img.alt = title;
+    img.addEventListener('error', () => { img.src = '/assets/logo/logo.png'; }, { once: true });
+    img.src = foto.arquivo;
+    lb.querySelector('.lightbox-close-btn').onclick = fecharLightbox;
+    lb.onclick = e => { if (e.target === lb) fecharLightbox(); };
     lb.style.display = 'flex';
-    lb.onclick = (e) => { if (e.target === lb) lb.style.display = 'none'; };
+    document.body.classList.add('lightbox-open');
+    (lb.querySelectorAll('button')[previousButton] || lb.querySelector('.lightbox-close-btn')).focus({ preventScroll: true });
   };
 
   window.navegarLightbox = function(direcao) {
@@ -3641,111 +3632,10 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
   };
 
   window.selecionarFotoNoLightbox = async function(fotoId, novoStatus) {
-    const fotos = window.lightboxFotosLista || [];
-    const foto = fotos.find(f => f.id == fotoId);
-    if (foto) {
-      foto.status = novoStatus;
-    }
-    if (window.fotosGlobaisCliente) {
-      const fg = window.fotosGlobaisCliente.find(f => f.id == fotoId);
-      if (fg) fg.status = novoStatus;
-    }
-
-    // Feedback visual instantâneo dentro do Lightbox aberto
-    window.renderizarConteudoLightbox();
-
-    // Atualiza imediatamente o card no grid de fundo se existir
-    const cardEl = document.querySelector(`.proofing-card[data-id="${fotoId}"]`);
-    if (cardEl) {
-      cardEl.setAttribute('data-status', novoStatus);
-      cardEl.classList.remove('card-selected-pacote', 'card-selected-extra');
-      if (novoStatus === 'pacote') cardEl.classList.add('card-selected-pacote');
-      if (novoStatus === 'extra') cardEl.classList.add('card-selected-extra');
-      
-      const tagEl = cardEl.querySelector('.photo-status-tag');
-      if (tagEl) {
-        tagEl.className = 'photo-status-tag ' + (novoStatus === 'pacote' ? 'tag-pacote' : novoStatus === 'extra' ? 'tag-extra' : 'tag-disponivel');
-        tagEl.textContent = novoStatus === 'pacote' ? 'No pacote' : novoStatus === 'extra' ? 'Extra' : 'Disponível';
-      }
-      
-      const btnPacote = cardEl.querySelector('.btn-proof-toggle:first-of-type');
-      if (btnPacote) {
-        if (novoStatus === 'pacote') btnPacote.classList.add('active-pacote');
-        else btnPacote.classList.remove('active-pacote');
-      }
-      const btnExtra = cardEl.querySelector('.btn-proof-toggle:last-of-type');
-      if (btnExtra) {
-        if (novoStatus === 'extra') btnExtra.classList.add('active-extra');
-        else btnExtra.classList.remove('active-extra');
-      }
-    }
-
-    // Envia ao servidor e re-sincroniza métricas e contadores
-    if (typeof window.mudarStatusFoto === 'function') {
-      await window.mudarStatusFoto(fotoId, novoStatus);
-      if (window.fotosGlobaisCliente && window.lightboxFotosLista) {
-        window.lightboxFotosLista.forEach(lf => {
-          const matched = window.fotosGlobaisCliente.find(fg => fg.id == lf.id);
-          if (matched) lf.status = matched.status;
-        });
-      }
-    }
-  };
-
-  // Modal de Consulta de Orçamento / Pacotes
-  window.abrirModalOrcamento = function(nomePacote) {
-    let modal = document.getElementById('appModalOrcamento');
-    if (!modal) {
-      modal = document.createElement('div');
-      modal.id = 'appModalOrcamento';
-      modal.style.cssText = `
-        position: fixed; inset: 0; z-index: 99999;
-        background: rgba(20, 14, 10, 0.7); backdrop-filter: blur(5px);
-        display: flex; align-items: center; justify-content: center;
-        padding: 20px;
-      `;
-      document.body.appendChild(modal);
-    }
-    modal.innerHTML = `
-      <div style="background: #FAF5EE; border: 1px solid #D8CAB9; border-radius: 18px; max-width: 440px; width: 100%; padding: 2rem; box-shadow: 0 20px 50px rgba(0,0,0,0.3); position: relative;">
-        <button type="button" onclick="document.getElementById('appModalOrcamento').style.display='none'" style="position: absolute; top: 18px; right: 20px; background: none; border: none; font-size: 1.3rem; color: #6B5546; cursor: pointer;">✕</button>
-        <span style="font-size: 0.76rem; font-weight: 700; color: #9E744B; letter-spacing: 0.08em; display: block; margin-bottom: 4px;">ORÇAMENTO & RESERVAS</span>
-        <h3 style="font-size: 1.3rem; color: #2D1D14; font-weight: 800; margin-bottom: 0.5rem;">${nomePacote}</h3>
-        <p style="font-size: 0.85rem; color: #6B5E55; line-height: 1.5; margin-bottom: 1.25rem;">Envie seus dados para receber valores detalhados e datas disponíveis para o seu ensaio.</p>
-        
-        <form onsubmit="event.preventDefault(); enviarFormOrcamento('${nomePacote}');">
-          <div style="display: flex; flex-direction: column; gap: 0.75rem; margin-bottom: 1.25rem;">
-            <input type="text" id="orcNome" placeholder="Seu nome completo" required style="padding: 0.65rem 0.9rem; border-radius: 8px; border: 1px solid #D8CAB9; font-size: 0.88rem;">
-            <input type="tel" id="orcTel" placeholder="WhatsApp para retorno" required style="padding: 0.65rem 0.9rem; border-radius: 8px; border: 1px solid #D8CAB9; font-size: 0.88rem;">
-            <textarea id="orcObs" placeholder="Alguma preferência de data ou ideia especial?" rows="2" style="padding: 0.65rem 0.9rem; border-radius: 8px; border: 1px solid #D8CAB9; font-size: 0.88rem; resize: none;"></textarea>
-          </div>
-          <button type="submit" style="width: 100%; background: #352319; color: #FAF5EE; border: none; padding: 0.75rem; border-radius: 9999px; font-weight: 700; cursor: pointer; font-size: 0.9rem;">
-            Solicitar Proposta →
-          </button>
-        </form>
-      </div>
-    `;
-    modal.style.display = 'flex';
-  };
-
-  window.enviarFormOrcamento = async function(pacote) {
-    const nome = document.getElementById('orcNome').value;
-    const tel = document.getElementById('orcTel').value;
-    const obs = document.getElementById('orcObs').value;
-    try {
-      const res = await fetch('/api/contato', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ nome, telefone: tel, mensagem: `[Interesse no ${pacote}]: ${obs || 'Gostaria de saber valores e datas.'}` })
-      });
-      const d = await res.json();
-      if (d.success) {
-        showToast(`🎉 Solicitação para ${pacote} enviada com sucesso!`);
-        document.getElementById('appModalOrcamento').style.display = 'none';
-      }
-    } catch (err) {
-      showToast('Erro ao enviar solicitação.', 'error');
-    }
+    const lb = document.getElementById('appLightbox');
+    if (typeof window.mudarStatusFoto !== 'function') return;
+    const saved = await window.mudarStatusFoto(fotoId, novoStatus);
+    if (saved && lb.style.display === 'flex') window.renderizarConteudoLightbox();
   };
 
   // Modal para "+ Novo projeto"
@@ -4184,6 +4074,11 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
 
   // 4. Modal de Confirmação de Envio da Seleção pelo Cliente
   window.iniciarModalEnviarSelecao = function() {
+    if (window.galeriaBloqueadaCliente) return;
+    if (salvandoSelecaoCliente) {
+      showToast('Aguarde a atualização da foto antes de enviar a seleção.', 'warning');
+      return;
+    }
     const galId = new URLSearchParams(window.location.search).get('galeria_id') || new URLSearchParams(window.location.search).get('id') || sessionStorage.getItem('cliente_galeria_id') || '1';
     
     // Busca fotos do estado global ou diretamente dos cards renderizados no DOM
