@@ -15,67 +15,49 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,600&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,400&family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="styles.css?v=luxo4">
+  <link rel="stylesheet" href="styles.css?v=estudio2">
 </head>
-<body>
+<body class="studio-site studio-ui">
 
   <!-- Full-Width Fluid Wrapper -->
   <div class="site-wrapper" id="siteWrapper">
 
     <!-- 1. HEADER (100% FULL-WIDTH) -->
-    <header class="site-header" id="siteHeader">
-      
-      <!-- Top Bar: Subtítulo & Ornamentos -->
-      <div class="header-top-bar">
-        <div class="ornament-line" aria-hidden="true">
-          <span class="ornament-dot"></span>
-          <span class="ornament-dash"></span>
-          <span class="ornament-dot"></span>
-        </div>
-
-        <div class="header-brand-title">
-          <span class="header-brand-name">ESTÚDIO CASA DA FOTO</span>
-          <span class="header-brand-slogan">Momentos que ficam</span>
-        </div>
-
-        <div class="ornament-line" aria-hidden="true">
-          <span class="ornament-dot"></span>
-          <span class="ornament-dash"></span>
-          <span class="ornament-dot"></span>
-        </div>
-      </div>
-
-      <!-- Main Nav: Links e Logo Card Central -->
-      <div class="content-wrap">
-        <nav class="header-nav-grid" aria-label="Navegação Principal">
-          
-          <!-- Links da Esquerda -->
-          <div class="nav-links-left">
-            <a href="index.html" class="nav-item">Início</a>
-            <a href="pacotes.html" class="nav-item">Pacotes</a>
-          </div>
-
-          <!-- Card Central da Logo Oficial -->
-          <a href="index.html" class="header-logo-card" title="Ir para a Página Inicial (index.html)">
-            <img src="assets/logo/logo.png" alt="Logo Casa da Foto - Estúdio Fotográfico" id="headerLogoImg">
-          </a>
-
-          <!-- Links da Direita -->
-          <div class="nav-links-right">
-            <a href="escolha-fotos.html" class="nav-item">👁️ Seleção de fotos</a>
-            <a href="entrega.html" class="nav-item" target="_blank" title="Página de Entrega de Fotos pelo Google Drive">🎁 Entrega (Drive)</a>
-            <a href="projetos.html" class="nav-item active-nav">Projetos</a>
-            <a href="admin.html" class="nav-item nav-admin-btn" id="navAdminBtn" title="Painel de Administração">
-              <span class="nav-admin-icon" aria-hidden="true">⚙️</span>
-              <span>Painel Admin</span>
-            </a>
-          </div>
-
-        </nav>
-      </div>
-    </header>
+  <header class="studio-header" id="siteHeader">
+    <div class="studio-wrap studio-header-inner">
+      <a href="/" class="studio-brand">
+        <img id="headerLogoImg" src="/assets/logo/logo.png" alt="" width="54" height="54">
+        <span>Casa da Foto Studio</span>
+      </a>
+      <nav class="studio-work-nav nav-links-right" aria-label="Navegação do fotógrafo">
+        <a href="/" class="nav-item">Site público</a>
+        <a href="/projetos.html" class="nav-item active-nav" aria-current="page">Projetos</a>
+        <button type="button" onclick="logoutUsuario()">Sair</button>
+      </nav>
+    </div>
+  </header>
 
     <main>
+      <div class="content-wrap-wide work-heading">
+        <div>
+          <p class="studio-eyebrow">Painel do fotógrafo</p>
+          <h1>Projetos</h1>
+          <p>Acompanhe cada ensaio, da criação à entrega.</p>
+        </div>
+        <div class="work-actions">
+          <details class="project-tools">
+            <summary class="studio-btn">Ferramentas</summary>
+            <div class="project-tools-panel">
+              <button type="button" class="studio-btn" onclick="window.abrirModalLinkDriveRapido()">Configurar link do Google Drive</button>
+              <a class="studio-btn" href="/entrega.html" target="_blank" rel="noopener">Página de entrega</a>
+              <a class="studio-btn" href="/galeria-config.html">Configurar galeria</a>
+              <button type="button" class="studio-btn" onclick="window.restaurarGaleriasExemplo()">Restaurar galerias de exemplo</button>
+              <button type="button" class="studio-btn work-danger" onclick="window.limparTodosProjetos()">Limpar quadro</button>
+            </div>
+          </details>
+          <button type="button" class="studio-btn studio-btn-primary" id="btnNovoProjeto">Novo projeto</button>
+        </div>
+      </div>
       <!-- 2. SUB-BARRA DE ABAS E FILTROS -->
       <section class="kanban-subbar-section" id="kanbanSubBar">
         <div class="content-wrap-wide">
@@ -85,6 +67,7 @@
             <a href="#todos" class="kanban-tab-item active" data-tab="todos">Todos</a>
             <a href="#novos" class="kanban-tab-item" data-tab="novos">Novos</a>
             <a href="#andamento" class="kanban-tab-item" data-tab="andamento">Em andamento</a>
+            <a href="#revisao" class="kanban-tab-item" data-tab="revisao">Em revisão</a>
             <a href="#prova" class="kanban-tab-item" data-tab="entrega">Prova de Álbum</a>
             <a href="#finalizados" class="kanban-tab-item" data-tab="finalizados">Finalizados</a>
           </nav>
@@ -138,24 +121,6 @@
                   <option value="nome_desc">Nome do cliente (Z-A)</option>
                 </select>
               </div>
-              <button type="button" class="btn-config-galeria-top" onclick="window.restaurarGaleriasExemplo()" style="background: #FAF5EE; color: #8C5F35; border: 1.5px solid #C59B6D; border-radius: 9999px; padding: 0.55rem 1.15rem; font-size: 0.83rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 0.4rem; transition: all 0.2s;" title="Restaurar ensaios e galerias de demonstração caso o quadro esteja vazio">
-                <span>✨ Restaurar Galerias</span>
-              </button>
-              <button type="button" class="btn-config-galeria-top" onclick="window.limparTodosProjetos()" style="background: #FAF5EE; color: #A94442; border: 1.5px solid #D8CAB9; border-radius: 9999px; padding: 0.55rem 1.15rem; font-size: 0.83rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 0.4rem; transition: all 0.2s;" title="Excluir todas as galerias e projetos de teste para iniciar o estúdio do zero">
-                <span>🗑️ Limpar Quadro</span>
-              </button>
-              <button type="button" class="btn-config-galeria-top" onclick="window.abrirModalLinkDriveRapido()" style="background: linear-gradient(135deg, #1E3A2F 0%, #152720 100%); color: #FFFFFF; border: 1.5px solid #2D5A47; border-radius: 9999px; padding: 0.55rem 1.25rem; font-size: 0.83rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 0.45rem; transition: all 0.2s; box-shadow: 0 2px 8px rgba(30,58,47,0.3);" title="Inserir link do Google Drive e mensagem de entrega para qualquer cliente">
-                <span>🔗 Link do Drive & Msg</span>
-              </button>
-              <a href="entrega.html" target="_blank" class="btn-config-galeria-top" style="background: linear-gradient(135deg, #8C5F35 0%, #684221 100%); color: #FFFFFF; border: 1.5px solid #C59B6D; border-radius: 9999px; padding: 0.55rem 1.25rem; font-size: 0.83rem; font-weight: 700; text-decoration: none; display: inline-flex; align-items: center; gap: 0.45rem; transition: all 0.2s; box-shadow: 0 2px 8px rgba(140,95,53,0.3);" title="Abrir página oficial de entrega de fotos com botão Google Drive">
-                <span>🎁 Página de Entrega (Drive) ↗</span>
-              </a>
-              <a href="galeria-config.html" class="btn-config-galeria-top" style="background:#5C4638; color:#FFFFFF; border:none; border-radius:9999px; padding:0.55rem 1.15rem; font-size:0.83rem; font-weight:700; text-decoration:none; display:inline-flex; align-items:center; gap:0.4rem; transition:all 0.2s;" onmouseover="this.style.background='#443327'" onmouseout="this.style.background='#5C4638'" title="Abrir configurações completas da galeria">
-                <span>⚙️ Configuração da Galeria</span>
-              </a>
-              <button type="button" class="btn-novo-projeto" id="btnNovoProjeto">
-                <span>+ Novo projeto</span>
-              </button>
             </div>
 
           </div>
@@ -167,6 +132,7 @@
       <section class="kanban-board-section" id="kanbanBoard">
         <div class="content-wrap-wide">
           
+          <p class="work-results" id="kanbanResults" role="status">Carregando projetos…</p>
           <div class="kanban-columns-grid">
 
             <!-- COLUNA 1: NOVOS -->
@@ -232,6 +198,6 @@
 
   </div>
 
-  <script src="app.js?v=luxo4"></script>
+  <script src="app.js?v=estudio2"></script>
 </body>
 </html>

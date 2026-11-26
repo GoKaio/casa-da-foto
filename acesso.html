@@ -3,138 +3,46 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Acesso à Seleção de Fotos | Casa da Foto Studio</title>
-  <!-- Favicon / Logotipo na Aba do Navegador -->
-  <link rel="icon" type="image/png" href="/assets/logo/logo.png">
-  <link rel="shortcut icon" href="/favicon.ico" type="image/x-icon">
-  <link rel="apple-touch-icon" href="/assets/logo/logo.png">
-  <meta name="description" content="Escolha de perfil para acesso à seleção de fotos da Casa da Foto Studio: Fotógrafo ou Cliente.">
-  
-  <!-- Google Fonts: Luxury Editorial & UI Sans -->
+  <title>Acesse suas fotos | Casa da Foto Studio</title>
+  <link rel="icon" href="/assets/logo/logo.png" type="image/png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,600&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,400&family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-
-  <link rel="stylesheet" href="styles.css?v=luxo4">
+  <link rel="stylesheet" href="/styles.css?v=estudio2">
 </head>
-<body>
-
-  <!-- Full-Width Split Layout -->
-  <div class="auth-split-wrapper">
-
-    <!-- 1. PAINEL ESQUERDO INSTITUCIONAL (DARK BROWN #352319) -->
-    <aside class="auth-left-panel">
-      
-      <!-- Topo: Logo Oficial e Assinatura -->
-      <div>
-        <div class="auth-logo-row">
-          <div class="auth-logo-box">
-            <img src="assets/logo/logo.png" alt="Logo Oficial Casa da Foto" id="authLogoImg">
-          </div>
-          <div>
-            <div style="font-size: 0.76rem; font-weight: 700; color: #FAF5EE; letter-spacing: 0.08em;">ESTÚDIO CASA DA FOTO</div>
-            <div style="font-size: 0.7rem; color: #C5B5A5;">Momentos que ficam</div>
-          </div>
-        </div>
-
-        <!-- Moldura da Foto de Destaque -->
-        <div class="auth-hero-photo-wrap">
-          <img src="uploads/login_hero.jpg" id="authHeroImg" alt="Ensaio Infantil no estúdio" onerror="this.src='assets/logo/logo.png'">
-        </div>
-
-        <!-- Textos Inspiradores -->
-        <div class="auth-tag-line">
-          <span>——</span>
-          <span>SELEÇÃO DE FOTOS</span>
-        </div>
-        <h2 class="auth-left-title">Cada foto, uma história para guardar.</h2>
-        <p class="auth-left-desc">Um espaço para olhar com calma e escolher os momentos que ficam.</p>
-      </div>
-
-      <!-- Rodapé do Painel Esquerdo -->
-      <div class="auth-left-footer">
-        <span>Casa da Foto Studio</span>
-        <div style="color: #C59B6D; font-size: 0.9rem; letter-spacing: 0.25em;">· —— ·</div>
-      </div>
-
+<body class="auth-page studio-site">
+  <main class="access-layout">
+    <aside class="access-visual">
+      <img src="/assets/images/capa-estudio.jpg" width="1122" height="1402" alt="" id="authHeroImg" fetchpriority="high">
     </aside>
-
-    <!-- 2. PAINEL DIREITO DE ESCOLHA DE PERFIL (LIGHT SAND #FAF6F0) -->
-    <main class="auth-right-panel">
-      
-      <!-- Barra Superior -->
-      <div class="auth-top-bar">
-        <span>Acesso / Escolha de perfil</span>
-        <span style="font-weight: 600;">Seleção de fotos</span>
-      </div>
-
-      <!-- Container Central de Conteúdo -->
-      <div class="auth-content-container">
-        
-        <!-- Logo Oficial Visível no Mobile (quando painel lateral estiver oculto) -->
-        <div class="auth-mobile-logo-header">
-          <div class="auth-mobile-logo-box">
-            <img src="assets/logo/logo.png" alt="Logo Oficial Casa da Foto" class="auth-mobile-logo-img">
-          </div>
-          <div>
-            <div class="auth-mobile-brand-title">ESTÚDIO CASA DA FOTO</div>
-            <div class="auth-mobile-brand-sub">Momentos que ficam</div>
-          </div>
-        </div>
-
-        <span class="auth-overline">BEM-VINDO À CASA DA FOTO</span>
-        <h1 class="auth-title">Seu próximo olhar começa aqui.</h1>
-        <p class="auth-subtitle">Para acessar a seleção de fotos, escolha como deseja entrar.</p>
-
-        <!-- Card Perfil: Fotógrafo -->
-        <div class="auth-profile-card">
-          <div class="auth-profile-header">
-            <div class="auth-profile-icon">📷</div>
-            <div>
-              <h3 class="auth-profile-title">Fotógrafo</h3>
-              <p class="auth-profile-desc">Organize suas galerias e acompanhe as escolhas dos seus clientes.</p>
-            </div>
-          </div>
-          <a href="login-fotografo.html" class="btn-auth-action">
-            <span>Sou fotógrafo</span>
-            <span>→</span>
+    <section class="access-panel" aria-labelledby="accessTitle">
+      <header class="access-header">
+        <a href="/" class="studio-brand">
+          <img src="/assets/logo/logo.png" alt="" width="54" height="54" id="authLogoImg">
+          <span>Casa da Foto Studio</span>
+        </a>
+        <a class="access-link" href="/">Voltar ao site</a>
+      </header>
+      <div class="access-content">
+        <p class="studio-eyebrow">Área do cliente</p>
+        <h1 id="accessTitle">Acesse suas fotos</h1>
+        <p class="access-intro">Entre com os dados enviados pelo estúdio ou acesse o painel do fotógrafo.</p>
+        <div class="access-roles">
+          <a href="/login-cliente.html" class="access-role" data-access-profile="cliente">
+            <strong>Sou cliente</strong>
+            <span>Ver minhas fotos e escolher as favoritas</span>
+          </a>
+          <a href="/login-fotografo.html" class="access-role">
+            <strong>Sou fotógrafo</strong>
+            <span>Gerenciar projetos e galerias</span>
           </a>
         </div>
-
-        <!-- Card Perfil: Cliente -->
-        <div class="auth-profile-card">
-          <div class="auth-profile-header">
-            <div class="auth-profile-icon">🖼️</div>
-            <div>
-              <h3 class="auth-profile-title">Cliente</h3>
-              <p class="auth-profile-desc">Veja suas fotos e escolha suas favoritas com os dados enviados pelo fotógrafo.</p>
-            </div>
-          </div>
-          <a href="login-cliente.html" class="btn-auth-action">
-            <span>Sou cliente</span>
-            <span>→</span>
-          </a>
-        </div>
-
-        <div class="auth-bottom-hint">
-          Acesso exclusivo para clientes e fotógrafos do estúdio.
-        </div>
-
       </div>
-
-      <!-- Rodapé do Painel Direito -->
-      <div class="auth-footer-strip">
-        <span>
-          Casa da Foto Studio · Momentos que ficam
-          <a href="admin-login.html" class="admin-discreet-link" title="Acesso Restrito" aria-label="Acesso Restrito">🔒</a>
-        </span>
-        <span>Português (Brasil)</span>
-      </div>
-
-    </main>
-
-  </div>
-
-  <script src="app.js?v=luxo4"></script>
+      <footer class="access-footer">
+        <span>© Casa da Foto Studio</span>
+        <a class="access-link" href="/admin-login.html">Administração</a>
+      </footer>
+    </section>
+  </main>
+  <script src="/app.js?v=estudio2"></script>
 </body>
 </html>

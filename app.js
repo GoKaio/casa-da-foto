@@ -181,30 +181,19 @@ function logoutUsuario() {
 document.addEventListener('DOMContentLoaded', () => {
 
   // Sincroniza e restaura sessões entre localStorage e sessionStorage
-  let isFoto = (sessionStorage.getItem('fotografo_autenticado') === 'true') || (localStorage.getItem('fotografo_autenticado') === 'true');
-  let isAdmin = (sessionStorage.getItem('admin_autenticado') === 'true') || (localStorage.getItem('admin_autenticado') === 'true');
-  let isClient = (sessionStorage.getItem('cliente_autenticado') === 'true') || (localStorage.getItem('cliente_autenticado') === 'true');
-
-  const uNomeCheck = (sessionStorage.getItem('usuario_nome') || localStorage.getItem('usuario_nome') || sessionStorage.getItem('admin_nome') || localStorage.getItem('admin_nome') || '').toLowerCase();
-  if (uNomeCheck.includes('admin') || uNomeCheck.includes('administrador')) {
-    isAdmin = true;
-    sessionStorage.setItem('admin_autenticado', 'true');
-    localStorage.setItem('admin_autenticado', 'true');
-  }
+  const isFoto = (sessionStorage.getItem('fotografo_autenticado') === 'true') || (localStorage.getItem('fotografo_autenticado') === 'true');
+  const isAdmin = (sessionStorage.getItem('admin_autenticado') === 'true') || (localStorage.getItem('admin_autenticado') === 'true');
+  const isClient = (sessionStorage.getItem('cliente_autenticado') === 'true') || (localStorage.getItem('cliente_autenticado') === 'true');
 
   if (isFoto) {
     sessionStorage.setItem('fotografo_autenticado', 'true');
-    localStorage.setItem('fotografo_autenticado', 'true');
     const uNome = sessionStorage.getItem('usuario_nome') || localStorage.getItem('usuario_nome') || localStorage.getItem('fotografo_nome') || 'Fotógrafo';
     sessionStorage.setItem('usuario_nome', uNome);
-    localStorage.setItem('usuario_nome', uNome);
   }
   if (isAdmin) {
     sessionStorage.setItem('admin_autenticado', 'true');
-    localStorage.setItem('admin_autenticado', 'true');
     const aNome = sessionStorage.getItem('admin_nome') || localStorage.getItem('admin_nome') || 'Administrador';
     sessionStorage.setItem('admin_nome', aNome);
-    localStorage.setItem('admin_nome', aNome);
   }
   if (isClient) {
     sessionStorage.setItem('cliente_autenticado', 'true');
@@ -325,7 +314,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // 1. Carrega Logotipo oficial do estúdio em todas as telas (Login, Header institucional, Favicon, etc.)
-  const siteLogoImgs = document.querySelectorAll('#authLogoImg, .auth-logo-box img, #headerLogoImg, .header-logo-card img, .auth-mobile-logo-img');
+  const siteLogoImgs = document.querySelectorAll('#authLogoImg, #headerLogoImg');
   fetch('/api/site/logo-info')
     .then(r => r.json())
     .then(data => {
@@ -346,17 +335,31 @@ document.addEventListener('DOMContentLoaded', () => {
     .catch(() => {});
 
   // 2. Carrega foto oficial de destaque nas telas de login se presente na página
-  const authHeroImg = document.getElementById('authHeroImg') || document.querySelector('.auth-hero-photo-wrap img');
+  const authHeroImg = document.getElementById('authHeroImg');
   if (authHeroImg) {
     fetch('/api/site/login-foto')
       .then(r => r.json())
-      .then(data => {
-        if (data && data.url) {
-          authHeroImg.src = data.url;
-        }
+      .then(async data => {
+        if (!data?.url) return;
+        const photo = new Image();
+        photo.src = data.url;
+        await photo.decode();
+        if (photo.naturalWidth > 1 && photo.naturalHeight > 1) authHeroImg.src = photo.src;
       })
       .catch(() => {});
   }
+
+  const clienteProfile = document.querySelector('[data-access-profile="cliente"]');
+  if (clienteProfile && targetGalId) clienteProfile.href = `/login-cliente.html?id=${encodeURIComponent(targetGalId)}`;
+
+  document.querySelectorAll('[data-password-toggle]').forEach(button => {
+    button.addEventListener('click', () => {
+      const input = document.getElementById(button.dataset.passwordToggle);
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      button.textContent = show ? 'Ocultar' : 'Mostrar';
+    });
+  });
 
   // 3. Carrega configurações globais da Marca d'Água (Posição, Tamanho, Opacidade e Mosaico)
   fetch('/api/site/marca-dagua')
@@ -404,32 +407,31 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!navRight) return;
 
     if (isClient) {
-      const nome = sessionStorage.getItem('cliente_nome') || 'Cliente';
       const gId = sessionStorage.getItem('cliente_galeria_id') || localStorage.getItem('cliente_galeria_id') || '1';
       navRight.innerHTML = `
-        <a href="escolha-fotos.html?id=${gId}" class="nav-item ${currentPage === 'escolha-fotos.html' ? 'active-nav' : ''}">Minhas Fotos (${nome})</a>
-        <a href="entrega.html?id=${gId}" class="nav-item ${currentPage === 'entrega.html' ? 'active-nav' : ''}" target="_blank" title="Baixar Fotos pelo Google Drive">🎁 Baixar Fotos (Drive)</a>
-        <a href="javascript:void(0)" onclick="logoutUsuario()" class="nav-item" style="color:#C59B6D;">Sair ↗</a>
+        <a href="escolha-fotos.html?id=${gId}" class="nav-item ${currentPage === 'escolha-fotos.html' ? 'active-nav' : ''}">Minhas fotos</a>
+        <a href="entrega.html?id=${gId}" class="nav-item ${currentPage === 'entrega.html' ? 'active-nav' : ''}">Entrega</a>
+        <button type="button" onclick="logoutUsuario()">Sair</button>
       `;
     } else if (isAdmin) {
       const gId = localStorage.getItem('ultima_galeria_id') || '1';
       navRight.innerHTML = `
-        <a href="escolha-fotos.html?id=${gId}&previa=true" class="nav-item ${currentPage === 'escolha-fotos.html' ? 'active-nav' : ''}">👁️ Seleção de fotos</a>
-        <a href="entrega.html?id=${gId}" class="nav-item ${currentPage === 'entrega.html' ? 'active-nav' : ''}" target="_blank" title="Página Oficial de Entrega de Fotos com link do Google Drive">🎁 Entrega (Drive)</a>
+        <a href="escolha-fotos.html?id=${gId}&previa=true" class="nav-item ${currentPage === 'escolha-fotos.html' ? 'active-nav' : ''}">Prévia da seleção</a>
+        <a href="entrega.html?id=${gId}" class="nav-item ${currentPage === 'entrega.html' ? 'active-nav' : ''}">Entrega</a>
         <a href="projetos.html" class="nav-item ${currentPage === 'projetos.html' ? 'active-nav' : ''}">Projetos</a>
         <a href="admin.html" class="nav-item nav-admin-btn ${currentPage === 'admin.html' ? 'active-admin' : ''}" title="Painel de Administração">
           <span class="nav-admin-icon" aria-hidden="true">⚙️</span>
           <span>Painel Admin</span>
         </a>
-        <a href="javascript:void(0)" onclick="logoutUsuario()" class="nav-item" style="color:#C59B6D;">Sair ↗</a>
+        <button type="button" onclick="logoutUsuario()">Sair</button>
       `;
     } else if (isFoto) {
       const gId = localStorage.getItem('ultima_galeria_id') || '1';
       navRight.innerHTML = `
-        <a href="escolha-fotos.html?id=${gId}&previa=true" class="nav-item ${currentPage === 'escolha-fotos.html' ? 'active-nav' : ''}">👁️ Seleção de fotos</a>
-        <a href="entrega.html?id=${gId}" class="nav-item ${currentPage === 'entrega.html' ? 'active-nav' : ''}" target="_blank" title="Página Oficial de Entrega de Fotos com link do Google Drive">🎁 Entrega (Drive)</a>
+        <a href="escolha-fotos.html?id=${gId}&previa=true" class="nav-item ${currentPage === 'escolha-fotos.html' ? 'active-nav' : ''}">Prévia da seleção</a>
+        <a href="entrega.html?id=${gId}" class="nav-item ${currentPage === 'entrega.html' ? 'active-nav' : ''}">Entrega</a>
         <a href="projetos.html" class="nav-item ${currentPage === 'projetos.html' ? 'active-nav' : ''}">Projetos</a>
-        <a href="javascript:void(0)" onclick="logoutUsuario()" class="nav-item" style="color:#C59B6D;">Sair ↗</a>
+        <button type="button" onclick="logoutUsuario()">Sair</button>
       `;
     }
   }
@@ -460,7 +462,11 @@ document.addEventListener('DOMContentLoaded', () => {
       const btn = document.getElementById('btnEntrarFotografo');
       const originalText = btn ? btn.innerHTML : '<span>Entrar</span><span>→</span>';
 
-      if (btn) btn.innerHTML = '<span>Verificando...</span>';
+      if (btn?.disabled) return;
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Verificando…';
+      }
 
       try {
         const res = await fetch('/api/auth/login-fotografo', {
@@ -506,11 +512,11 @@ document.addEventListener('DOMContentLoaded', () => {
           }, 800);
         } else {
           showToast(data.error || 'Credenciais inválidas.', 'error');
-          if (btn) btn.innerHTML = originalText;
+          if (btn) { btn.disabled = false; btn.innerHTML = originalText; }
         }
       } catch (err) {
         showToast('Erro ao conectar ao servidor.', 'error');
-        if (btn) btn.innerHTML = originalText;
+        if (btn) { btn.disabled = false; btn.innerHTML = originalText; }
       }
     });
   }
@@ -541,7 +547,11 @@ document.addEventListener('DOMContentLoaded', () => {
       const btn = document.getElementById('btnAcessarFotos');
       const originalText = btn ? btn.innerHTML : 'Acessar minhas fotos →';
 
-      if (btn) btn.innerHTML = '<span>Validando acesso...</span>';
+      if (btn?.disabled) return;
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Verificando…';
+      }
 
       try {
         const res = await fetch('/api/auth/login-cliente', {
@@ -581,11 +591,11 @@ document.addEventListener('DOMContentLoaded', () => {
           }, 800);
         } else {
           showToast(data.error || 'Dados incorretos.', 'error');
-          if (btn) btn.innerHTML = originalText;
+          if (btn) { btn.disabled = false; btn.innerHTML = originalText; }
         }
       } catch (err) {
         showToast('Erro ao conectar ao servidor.', 'error');
-        if (btn) btn.innerHTML = originalText;
+        if (btn) { btn.disabled = false; btn.innerHTML = originalText; }
       }
     });
   }
@@ -1151,7 +1161,9 @@ document.addEventListener('DOMContentLoaded', () => {
   const kanbanBoard = document.querySelector('.kanban-columns-grid') || document.querySelector('.kanban-board-grid');
   if (kanbanBoard) {
     let listaProjetosCache = [];
+    let projetosCarregados = false;
     let filtroTabAtiva = 'todos';
+    const kanbanResults = document.getElementById('kanbanResults');
 
     const colunas = {
       'novos': document.getElementById('colNovos'),
@@ -1202,6 +1214,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function renderizarKanbanComFiltros() {
+      if (!projetosCarregados) return;
       const termoBusca = (document.getElementById('kanbanSearchInput')?.value || '').toLowerCase().trim();
       const periodo = document.getElementById('filtroPeriodo')?.value || 'todos';
       const cliente = document.getElementById('filtroCliente')?.value || 'todos';
@@ -1291,6 +1304,12 @@ document.addEventListener('DOMContentLoaded', () => {
         filtrados.sort((a, b) => (b.nome_cliente || '').localeCompare(a.nome_cliente || ''));
       }
 
+      if (kanbanResults) {
+        kanbanResults.textContent = filtrados.length
+          ? `${filtrados.length} ${filtrados.length === 1 ? 'projeto encontrado' : 'projetos encontrados'}`
+          : listaProjetosCache.length ? 'Nenhum projeto corresponde aos filtros.' : 'O quadro ainda está vazio.';
+      }
+
       // 4. Renderização dos cards nas colunas
       const counts = { novos: 0, andamento: 0, revisao: 0, entrega: 0, finalizados: 0 };
 
@@ -1377,6 +1396,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const sel = card.querySelector('.select-mover-status');
         sel.addEventListener('change', async (e) => {
           const novoSt = e.target.value;
+          sel.disabled = true;
           try {
             const r = await fetch(`/api/projetos/${proj.id}/status`, {
               method: 'PUT',
@@ -1386,10 +1406,16 @@ document.addEventListener('DOMContentLoaded', () => {
             const d = await r.json();
             if (d.success) {
               showToast(`✓ Projeto de "${proj.nome_cliente}" movido para: ${novoSt.toUpperCase()}`);
-              window.carregarProjetosGlobal();
+              proj.status = novoSt;
+              renderizarKanbanComFiltros();
+            } else {
+              throw new Error('Falha ao mover projeto');
             }
           } catch (err) {
+            sel.value = st;
             showToast('Erro ao atualizar status do projeto.', 'error');
+          } finally {
+            sel.disabled = false;
           }
         });
 
@@ -1443,12 +1469,23 @@ document.addEventListener('DOMContentLoaded', () => {
     window.carregarProjetosGlobal = async function() {
       try {
         const res = await fetch('/api/projetos');
-        listaProjetosCache = await res.json();
+        const projetos = await res.json();
+        if (!res.ok || !Array.isArray(projetos)) throw new Error('Falha ao carregar projetos');
+        listaProjetosCache = projetos;
+        projetosCarregados = true;
         window.listaProjetosCache = listaProjetosCache;
         atualizarSelectClientes(listaProjetosCache);
         renderizarKanbanComFiltros();
       } catch (err) {
         console.error('Erro ao carregar projetos:', err);
+        if (kanbanResults) {
+          const retry = document.createElement('button');
+          retry.type = 'button';
+          retry.className = 'studio-btn';
+          retry.textContent = 'Tentar novamente';
+          retry.addEventListener('click', window.carregarProjetosGlobal, { once: true });
+          kanbanResults.replaceChildren('Não foi possível carregar o quadro.', retry);
+        }
       }
     };
 
@@ -1513,6 +1550,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (tabVal === 'novos') document.getElementById('colNovos')?.scrollIntoView({ behavior: 'smooth', inline: 'start' });
         else if (tabVal === 'andamento') document.getElementById('colAndamento')?.scrollIntoView({ behavior: 'smooth', inline: 'start' });
+        else if (tabVal === 'revisao') document.getElementById('colRevisao')?.scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' });
         else if (tabVal === 'entrega' || tabVal === 'prova') (document.getElementById('colEntrega') || document.getElementById('colProva'))?.scrollIntoView({ behavior: 'smooth', inline: 'start' });
         else if (tabVal === 'finalizados') document.getElementById('colFinalizados')?.scrollIntoView({ behavior: 'smooth', inline: 'start' });
 

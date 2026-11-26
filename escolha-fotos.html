@@ -15,60 +15,27 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,600&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,400&family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="styles.css?v=estudio1">
+  <link rel="stylesheet" href="styles.css?v=estudio2">
 </head>
-<body>
+<body class="studio-site studio-ui">
 
   <!-- Full-Width Fluid Wrapper -->
   <div class="site-wrapper" id="siteWrapper">
 
     <!-- 1. HEADER (100% FULL-WIDTH) -->
-    <header class="site-header" id="siteHeader">
-      
-      <!-- Top Bar: Subtítulo & Ornamentos -->
-      <div class="header-top-bar">
-        <div class="ornament-line" aria-hidden="true">
-          <span class="ornament-dot"></span>
-          <span class="ornament-dash"></span>
-          <span class="ornament-dot"></span>
-        </div>
-
-        <div class="header-brand-title">
-          <span class="header-brand-name">ESTÚDIO CASA DA FOTO</span>
-          <span class="header-brand-slogan">Momentos que ficam</span>
-        </div>
-
-        <div class="ornament-line" aria-hidden="true">
-          <span class="ornament-dot"></span>
-          <span class="ornament-dash"></span>
-          <span class="ornament-dot"></span>
-        </div>
-      </div>
-
-      <!-- Main Nav: Links e Logo Card Central -->
-      <div class="content-wrap">
-        <nav class="header-nav-grid" aria-label="Navegação Principal">
-          
-          <!-- Links da Esquerda -->
-          <div class="nav-links-left">
-            <a href="index.html" class="nav-item">Início</a>
-            <a href="pacotes.html" class="nav-item">Pacotes</a>
-          </div>
-
-          <!-- Card Central da Logo Oficial -->
-          <a href="index.html" class="header-logo-card" title="Página Inicial (index.html)">
-            <img src="assets/logo/logo.png" alt="Logo Casa da Foto - Estúdio Fotográfico" id="headerLogoImg">
-          </a>
-
-          <!-- Links da Direita -->
-          <div class="nav-links-right">
-            <a href="escolha-fotos.html" class="nav-item active-nav">Escolha de fotos</a>
-            <a href="projetos.html" class="nav-item">Projetos</a>
-          </div>
-
-        </nav>
-      </div>
-    </header>
+  <header class="studio-header" id="siteHeader">
+    <div class="studio-wrap studio-header-inner">
+      <a href="/" class="studio-brand">
+        <img id="headerLogoImg" src="/assets/logo/logo.png" alt="" width="54" height="54">
+        <span>Casa da Foto Studio</span>
+      </a>
+      <nav class="studio-work-nav nav-links-right" aria-label="Navegação do cliente">
+        <a href="/" class="nav-item">Início</a>
+        <a href="/pacotes.html" class="nav-item">Pacotes</a>
+        <a href="/login.html" class="nav-item">Área do cliente</a>
+      </nav>
+    </div>
+  </header>
 
     <main>
       <!-- 2. SEÇÃO SUPERIOR: TÍTULO, PASSOS E MÉTRICAS -->
@@ -320,6 +287,6 @@
 
 
 
-  <script src="app.js?v=estudio1"></script>
+  <script src="app.js?v=estudio2"></script>
 </body>
 </html>

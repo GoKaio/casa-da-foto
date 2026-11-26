@@ -16,45 +16,27 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,600&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,400&family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="styles.css?v=luxo4">
+  <link rel="stylesheet" href="styles.css?v=estudio2">
 </head>
-<body>
+<body class="studio-site studio-ui">
 
   <!-- Full-Width Fluid Wrapper -->
   <div class="site-wrapper" id="siteWrapper">
 
     <!-- 1. HEADER DO PAINEL DO FOTÓGRAFO (100% FULL-WIDTH) -->
-    <header class="site-header admin-header" id="siteHeader">
-      <div class="content-wrap-wide admin-header-nav">
-        
-        <!-- Logo e Monograma -->
-        <div style="display: flex; align-items: center; gap: 1.25rem;">
-          <div class="header-logo-card" style="width: 155px; height: 74px; padding: 0.4rem 1rem;">
-            <img src="assets/logo/logo.png" alt="Logo Casa da Foto" id="headerLogoImg">
-          </div>
-          <div>
-            <span class="header-brand-name" style="font-size: 0.72rem;">ESTÚDIO CASA DA FOTO</span>
-            <span class="header-brand-slogan" style="font-size: 0.65rem;">Momentos que ficam</span>
-          </div>
-        </div>
-
-        <!-- Links Centrais -->
-        <nav class="admin-nav-center" aria-label="Navegação do Painel">
-          <a href="index.html" class="nav-item">Início</a>
-          <a href="projetos.html" class="nav-item active-nav">Projetos</a>
-          <a href="galeria-clientes.html" class="nav-item">Clientes</a>
-          <a href="galeria-dados.html" class="nav-item">Configurações</a>
-        </nav>
-
-        <!-- Ações do Fotógrafo (Direita) -->
-        <div class="admin-nav-user-actions">
-          <span class="btn-painel-fotografo">PAINEL DO FOTÓGRAFO</span>
-          <span style="font-size: 1.25rem; color: #FFFFFF; cursor: pointer;">🔔</span>
-          <div class="user-avatar-circle">CF</div>
-        </div>
-
-      </div>
-    </header>
+  <header class="studio-header" id="siteHeader">
+    <div class="studio-wrap studio-header-inner">
+      <a href="/" class="studio-brand">
+        <img id="headerLogoImg" src="/assets/logo/logo.png" alt="" width="54" height="54">
+        <span>Casa da Foto Studio</span>
+      </a>
+      <nav class="studio-work-nav" aria-label="Navegação do fotógrafo">
+        <a href="/">Site público</a>
+        <a href="/projetos.html">Projetos</a>
+        <button type="button" onclick="logoutUsuario()">Sair</button>
+      </nav>
+    </div>
+  </header>
 
     <!-- 2. LAYOUT SPLIT: SIDEBAR DE CONFIGURAÇÕES + ÁREA DE CONTEÚDO -->
     <div class="admin-layout-wrapper">
@@ -141,10 +123,9 @@
         <!-- Barra Superior: Breadcrumbs, Badge e Botão Prévia -->
         <div class="admin-top-meta-row">
           <div class="admin-breadcrumb">
-            Projetos &nbsp;/&nbsp; Exemplo de seleção &nbsp;/&nbsp; <strong id="breadcrumbTabName">Seleção e venda</strong>
+            <a href="/projetos.html">Projetos</a> &nbsp;/&nbsp; Galeria &nbsp;/&nbsp; <strong id="breadcrumbTabName">Seleção e venda</strong>
           </div>
-          <span class="admin-badge-demo">Demonstração · sem valores comerciais</span>
-        </div>
+          </div>
 
         <div class="admin-header-action-row">
           <div>
@@ -272,6 +253,6 @@
   </div>
 
   <!-- SCRIPT DE NAVEGAÇÃO INTERATIVA ENTRE AS 10 TELAS -->
-    <script src="app.js?v=luxo4"></script>
+    <script src="app.js?v=estudio2"></script>
 </body>
 </html>

@@ -13,20 +13,20 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="/portal.css">
+  <link rel="stylesheet" href="/portal.css?v=estudio2">
 </head>
 <body>
 
   <!-- Header Fixo da Galeria -->
   <header class="portal-header">
     <div class="portal-header-content">
-      <div class="brand-section">
+      <a href="/" class="brand-section">
         <img src="/assets/logo/logo.png" alt="Casa da Foto Logo" class="brand-logo" onerror="this.style.display='none'">
         <div class="brand-titles">
-          <span class="brand-name">CASA DA FOTO</span>
+          <span class="brand-name">Casa da Foto Studio</span>
           <span class="brand-subtitle">Galeria de Escolha • Prova Protegida</span>
         </div>
-      </div>
+      </a>
       <div id="headerClientInfo" style="font-size: 0.85rem; font-weight: 600; color: var(--text-secondary);"></div>
     </div>
   </header>
@@ -49,8 +49,9 @@
     </div>
 
     <!-- Título do Ensaio Ativo -->
-    <div style="margin-bottom: 1.5rem;">
-      <h1 class="client-greeting" id="albumTitleText" style="font-size: 2.2rem; margin-bottom: 0.25rem;">Carregando ensaio...</h1>
+    <div class="welcome-hero">
+      <p class="portal-eyebrow">Seleção de fotos</p>
+      <h1 class="client-greeting" id="albumTitleText">Carregando ensaio...</h1>
       <p id="albumSubtitleText" style="color: var(--text-secondary); font-size: 0.95rem;">Clique no coração para marcar suas fotos prediletas.</p>
     </div>
 
@@ -58,7 +59,7 @@
     <div class="selection-progress-card" id="progressCard">
       <div class="progress-info">
         <span class="progress-title" id="progressTitle">Progresso da Seleção</span>
-        <span class="progress-subtitle" id="progressCounterText">0 de 0 fotos selecionadas</span>
+        <span class="progress-subtitle" id="progressCounterText" role="status">0 de 0 fotos selecionadas</span>
       </div>
 
       <div class="progress-bar-container">
@@ -68,14 +69,16 @@
       </div>
 
       <div>
-        <button id="btnFinalizar" class="btn-finalize-selection" onclick="finalizarSelecao()">
-          Concluir Seleção ✓
+        <button id="btnFinalizar" disabled class="btn-finalize-selection" onclick="finalizarSelecao()">
+          Concluir seleção
         </button>
       </div>
     </div>
 
+    <p id="selectionFeedback" class="selection-feedback" role="status"></p>
+
     <!-- Feedback de Carregamento -->
-    <div id="loadingGalleryState" style="text-align: center; padding: 4rem 1rem; color: var(--text-secondary);">
+    <div id="loadingGalleryState" class="portal-state" role="status">
       <p style="font-size: 1.1rem; font-weight: 500;">Carregando fotos do ensaio...</p>
     </div>
 
@@ -85,7 +88,7 @@
   </main>
 
   <!-- 4. Modal de Zoom em Alta Definição com Camadas de Proteção -->
-  <div class="zoom-modal" id="zoomModal">
+  <div class="zoom-modal" id="zoomModal" role="dialog" aria-modal="true" aria-label="Foto ampliada">
     <button class="btn-close-zoom" onclick="closeZoomModal()" aria-label="Fechar">&times;</button>
     <div class="zoom-content-wrapper">
       <img id="zoomImage" src="" alt="Foto ampliada protegida" class="protected-img">
@@ -112,12 +115,21 @@
     let albumData = null;
     let photosList = [];
     let maxIncluded = 20;
+    const pendingPhotos = new Set();
+    let finalizing = false;
+    let zoomTrigger;
+
+    function showSelectionFeedback(message, error = false) {
+      const feedback = document.getElementById('selectionFeedback');
+      feedback.dataset.error = String(error);
+      feedback.textContent = message;
+    }
 
     function parseUrlParams() {
       const parts = window.location.pathname.split('/').filter(Boolean);
       const portalIdx = parts.indexOf('portal');
       if (portalIdx !== -1) {
-        currentToken = parts[portalIdx + 1] || '';
+        try { currentToken = decodeURIComponent(parts[portalIdx + 1] || ''); } catch { currentToken = ''; }
         const albumIdx = parts.indexOf('album');
         if (albumIdx !== -1) {
           currentAlbumId = parts[albumIdx + 1] || '';
@@ -132,9 +144,10 @@
 
     async function loadAlbumGallery() {
       parseUrlParams();
+      const loading = document.getElementById('loadingGalleryState');
 
       if (!currentToken || !currentAlbumId) {
-        alert('Parâmetros inválidos na URL.');
+        loading.textContent = 'Abra o link completo do ensaio enviado pelo estúdio.';
         return;
       }
 
@@ -150,12 +163,12 @@
 
         albumData = data.album;
         photosList = data.photos || [];
-        maxIncluded = albumData.max_photos_included || 20;
+        maxIncluded = albumData.max_photos_included ?? 20;
 
         document.getElementById('headerClientInfo').textContent = `Cliente: ${data.client.name}`;
         document.getElementById('albumTitleText').textContent = albumData.title;
         
-        const eventDateStr = albumData.event_date ? new Date(albumData.event_date + 'T00:00:00').toLocaleDateString('pt-BR') : '';
+        const eventDateStr = (albumData.event_date || '').replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3/$2/$1');
         document.getElementById('albumSubtitleText').textContent = `${eventDateStr ? 'Realizado em: ' + eventDateStr + ' • ' : ''}${photosList.length} fotos disponíveis`;
 
         // Preenche o Seletor Rápido (Dropdown) com os outros ensaios do cliente
@@ -167,29 +180,33 @@
         // Renderiza a Grade de Fotos com Escudo Transparente e Marca d'Água
         renderPhotosGrid();
 
-        document.getElementById('loadingGalleryState').style.display = 'none';
+        loading.hidden = true;
         document.getElementById('photosGrid').style.display = 'grid';
 
       } catch (err) {
         console.error('Erro:', err);
-        document.getElementById('loadingGalleryState').innerHTML = `
-          <p style="color: var(--danger-text); font-weight: 600;">${err.message}</p>
-          <a href="/portal/${encodeURIComponent(currentToken)}" class="btn-back-portal" style="margin-top: 1rem; display: inline-block;">Voltar aos Ensaios</a>
-        `;
+        const retry = document.createElement('button');
+        retry.className = 'btn-primary';
+        retry.type = 'button';
+        retry.textContent = 'Tentar novamente';
+        retry.addEventListener('click', () => {
+          loading.textContent = 'Carregando fotos do ensaio…';
+          loadAlbumGallery();
+        });
+        loading.replaceChildren('Não foi possível carregar as fotos. ', retry);
       }
     }
 
     function renderAlbumSwitcher(otherAlbums) {
       const select = document.getElementById('albumSelectDropdown');
-      if (!otherAlbums || otherAlbums.length === 0) {
-        select.style.display = 'none';
+      if (!otherAlbums || otherAlbums.length <= 1) {
+        select.parentElement.hidden = true;
         return;
       }
 
-      select.innerHTML = otherAlbums.map(a => {
-        const isCurrent = parseInt(a.id, 10) === parseInt(currentAlbumId, 10);
-        return `<option value="${a.id}" ${isCurrent ? 'selected' : ''}>${a.title} (${a.status === 'concluido' ? 'Concluído' : 'Em Seleção'})</option>`;
-      }).join('');
+      select.parentElement.hidden = false;
+      select.replaceChildren(...otherAlbums.map(album => new Option(album.title, album.id)));
+      select.value = currentAlbumId;
 
       select.onchange = (e) => {
         const newAlbumId = e.target.value;
@@ -201,12 +218,13 @@
 
     function updateProgressDisplay() {
       const selectedCount = photosList.filter(p => Boolean(p.is_selected)).length;
-      const percent = Math.min(100, Math.round((selectedCount / maxIncluded) * 100));
+      const percent = maxIncluded ? Math.min(100, Math.round((selectedCount / maxIncluded) * 100)) : 0;
 
       const counterText = document.getElementById('progressCounterText');
       const fillBar = document.getElementById('progressBarFill');
 
       fillBar.style.width = `${percent}%`;
+      document.getElementById('btnFinalizar').disabled = !selectedCount || pendingPhotos.size > 0 || finalizing;
 
       if (selectedCount > maxIncluded) {
         const extras = selectedCount - maxIncluded;
@@ -235,17 +253,17 @@
           <div class="${cardClass}" id="card-photo-${photo.id}">
             <!-- Ações: Botão de Selecionar (Coração) e Botão de Zoom -->
             <div class="photo-card-actions">
-              <button class="${heartClass}" onclick="togglePhotoSelect(${photo.id})" title="Favoritar/Selecionar foto" aria-label="Favoritar">
+              <button type="button" class="${heartClass}" onclick="togglePhotoSelect(${photo.id})" aria-label="Selecionar foto" aria-pressed="${isSelected}">
                 ♥
               </button>
-              <button class="btn-zoom-trigger" onclick="openZoomModal('${photo.preview_url}')" title="Ampliar imagem" aria-label="Ampliar">
+              <button type="button" class="btn-zoom-trigger" onclick="openZoomModal(${photo.id})" title="Ampliar imagem" aria-label="Ampliar foto">
                 🔍
               </button>
             </div>
 
             <!-- Camada de Imagem com Escudo Transparente (Shield Layer) & Marca d'Água -->
             <div class="photo-wrapper" onclick="togglePhotoSelect(${photo.id})">
-              <img src="${photo.thumb_url}" alt="${photo.original_name}" class="protected-img" loading="lazy">
+              <img alt="" class="protected-img" loading="lazy">
               <!-- MÓDULO 3: Div transparente de escudo superior cobrindo a tag img -->
               <div class="photo-shield" title="Clique para selecionar"></div>
               <!-- MÓDULO 3: Sobreposição de marca d'água semi-transparente -->
@@ -253,29 +271,32 @@
             </div>
 
             <div class="photo-card-caption">
-              <span>${photo.original_name}</span>
+              <span class="photo-caption-name"></span>
               <span>#${photo.display_order || photo.id}</span>
             </div>
           </div>
         `;
       }).join('');
+      photosList.forEach(photo => {
+        const card = document.getElementById(`card-photo-${photo.id}`);
+        const img = card.querySelector('img');
+        img.src = new URL(photo.thumb_url, window.location.origin).href;
+        img.alt = photo.original_name;
+        card.querySelector('.photo-caption-name').textContent = photo.original_name;
+      });
     }
 
     // MÓDULO 2 - Requisito 2: Salva a seleção instantaneamente via POST /api/portal/:token/album/:albumId/select
     async function togglePhotoSelect(photoId) {
       const photo = photosList.find(p => p.id === photoId);
-      if (!photo) return;
+      if (!photo || pendingPhotos.has(photoId) || finalizing) return;
 
       const newStatus = !photo.is_selected;
-      photo.is_selected = newStatus;
-
-      // Feedback visual imediato (Otimista)
       const card = document.getElementById(`card-photo-${photoId}`);
-      if (card) {
-        card.classList.toggle('selected', newStatus);
-        const heartBtn = card.querySelector('.btn-heart-select');
-        if (heartBtn) heartBtn.classList.toggle('active', newStatus);
-      }
+      const heartBtn = card.querySelector('.btn-heart-select');
+      pendingPhotos.add(photoId);
+      heartBtn.disabled = true;
+      showSelectionFeedback('Salvando seleção…');
       updateProgressDisplay();
 
       try {
@@ -289,32 +310,28 @@
         });
 
         const result = await res.json();
-        if (!res.ok) {
+        if (!res.ok || !result.success) {
           throw new Error(result.error || 'Erro ao salvar no servidor.');
         }
 
-        AntiPrintProtection.showToastNotice(newStatus ? '❤️ Foto adicionada à sua seleção!' : 'Foto removida da seleção.');
+        photo.is_selected = newStatus;
+        card.classList.toggle('selected', newStatus);
+        heartBtn.classList.toggle('active', newStatus);
+        heartBtn.setAttribute('aria-pressed', String(newStatus));
+        showSelectionFeedback(newStatus ? 'Foto adicionada à seleção.' : 'Foto removida da seleção.');
 
-      } catch (error) {
-        console.error('Erro ao salvar seleção:', error);
-        // Rollback se falhar
-        photo.is_selected = !newStatus;
-        if (card) {
-          card.classList.toggle('selected', !newStatus);
-          const heartBtn = card.querySelector('.btn-heart-select');
-          if (heartBtn) heartBtn.classList.toggle('active', !newStatus);
-        }
+      } catch {
+        showSelectionFeedback('Não foi possível salvar esta foto. Tente novamente.', true);
+      } finally {
+        pendingPhotos.delete(photoId);
+        heartBtn.disabled = false;
         updateProgressDisplay();
-        alert('Não foi possível salvar a seleção: ' + error.message);
       }
     }
 
     async function finalizarSelecao() {
       const selectedCount = photosList.filter(p => Boolean(p.is_selected)).length;
-      if (selectedCount === 0) {
-        alert('Selecione pelo menos uma foto antes de concluir.');
-        return;
-      }
+      if (!selectedCount || pendingPhotos.size || finalizing) return;
 
       let confirmMsg = `Deseja concluir a seleção de ${selectedCount} foto(s) para este ensaio?`;
       if (selectedCount > maxIncluded) {
@@ -322,6 +339,9 @@
       }
 
       if (!confirm(confirmMsg)) return;
+      finalizing = true;
+      showSelectionFeedback('Enviando seleção…');
+      updateProgressDisplay();
 
       try {
         const res = await fetch(`/api/portal/${encodeURIComponent(currentToken)}/album/${encodeURIComponent(currentAlbumId)}/select`, {
@@ -334,30 +354,43 @@
         });
 
         const result = await res.json();
-        if (res.ok) {
-          alert('🎉 Seleção concluída e enviada com sucesso ao estúdio!');
+        if (res.ok && result.success) {
           window.location.href = `/portal/${encodeURIComponent(currentToken)}`;
         } else {
           throw new Error(result.error || 'Falha ao finalizar seleção.');
         }
-      } catch (err) {
-        alert('Erro ao concluir seleção: ' + err.message);
+      } catch {
+        finalizing = false;
+        showSelectionFeedback('Não foi possível concluir a seleção. Tente novamente.', true);
+        updateProgressDisplay();
       }
     }
 
     // Controle do Modal de Zoom com Escudo
-    function openZoomModal(previewUrl) {
+    function openZoomModal(photoId) {
+      const photo = photosList.find(item => item.id === photoId);
+      if (!photo) return;
       const modal = document.getElementById('zoomModal');
       const img = document.getElementById('zoomImage');
-      img.src = previewUrl;
+      zoomTrigger = document.activeElement;
+      img.src = new URL(photo.preview_url, window.location.origin).href;
+      img.alt = photo.original_name;
       modal.classList.add('active');
+      modal.querySelector('button').focus();
     }
 
     function closeZoomModal() {
       const modal = document.getElementById('zoomModal');
       modal.classList.remove('active');
-      document.getElementById('zoomImage').src = '';
+      document.getElementById('zoomImage').removeAttribute('src');
+      zoomTrigger?.focus();
     }
+
+    document.addEventListener('keydown', event => {
+      if (!document.getElementById('zoomModal').classList.contains('active')) return;
+      if (event.key === 'Escape') closeZoomModal();
+      if (event.key === 'Tab') event.preventDefault();
+    });
 
     document.addEventListener('DOMContentLoaded', loadAlbumGallery);
   </script>

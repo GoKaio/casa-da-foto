@@ -3,201 +3,47 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Acesso do Cliente | Casa da Foto Studio</title>
-  <!-- Favicon / Logotipo na Aba do Navegador -->
-  <link rel="icon" type="image/png" href="/assets/logo/logo.png">
-  <link rel="shortcut icon" href="/favicon.ico" type="image/x-icon">
-  <link rel="apple-touch-icon" href="/assets/logo/logo.png">
-  <meta name="description" content="Acesse sua galeria exclusiva e selecione suas fotos favoritas na Casa da Foto Studio.">
-  
-  <!-- Google Fonts: Luxury Editorial & UI Sans -->
+  <title>Suas fotos | Casa da Foto Studio</title>
+  <link rel="icon" href="/assets/logo/logo.png" type="image/png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,600&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,400&family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-
-  <link rel="stylesheet" href="styles.css?v=luxo4">
+  <link rel="stylesheet" href="/styles.css?v=estudio2">
 </head>
-<body>
-
-  <!-- Full-Width Split Layout -->
-  <div class="auth-split-wrapper">
-
-    <!-- 1. PAINEL ESQUERDO INSTITUCIONAL (DARK BROWN #352319) -->
-    <aside class="auth-left-panel">
-      
-      <!-- Topo: Logo Oficial e Assinatura -->
-      <div>
-        <div class="auth-logo-row">
-          <div class="auth-logo-box">
-            <img src="assets/logo/logo.png" alt="Logo Oficial Casa da Foto" id="authLogoImg">
-          </div>
-          <div>
-            <div style="font-size: 0.76rem; font-weight: 700; color: #FAF5EE; letter-spacing: 0.08em;">ESTÚDIO CASA DA FOTO</div>
-            <div style="font-size: 0.7rem; color: #C5B5A5;">Momentos que ficam</div>
-          </div>
-        </div>
-
-        <!-- Moldura da Foto de Destaque -->
-        <div class="auth-hero-photo-wrap">
-          <img src="uploads/login_hero.jpg" id="authHeroImg" alt="Ensaio Infantil no estúdio" onerror="this.src='assets/logo/logo.png'">
-        </div>
-
-        <!-- Textos Inspiradores -->
-        <div class="auth-tag-line">
-          <span>——</span>
-          <span>SELEÇÃO DE FOTOS</span>
-        </div>
-        <h2 class="auth-left-title">Cada foto, uma história para guardar.</h2>
-        <p class="auth-left-desc">Um espaço para olhar com calma e escolher os momentos que ficam.</p>
-      </div>
-
-      <!-- Rodapé do Painel Esquerdo -->
-      <div class="auth-left-footer">
-        <span>Casa da Foto Studio</span>
-        <div style="color: #C59B6D; font-size: 0.9rem; letter-spacing: 0.25em;">· —— ·</div>
-      </div>
-
+<body class="auth-page studio-site">
+  <main class="access-layout">
+    <aside class="access-visual">
+      <img src="/assets/images/capa-estudio.jpg" width="1122" height="1402" alt="" id="authHeroImg" fetchpriority="high">
     </aside>
-
-    <!-- 2. PAINEL DIREITO DE ACESSO DO CLIENTE (LIGHT SAND #FAF6F0) -->
-    <main class="auth-right-panel">
-      
-      <!-- Barra Superior com Link de Voltar -->
-      <div class="auth-top-bar">
-        <a href="login.html" class="auth-back-link">
-          <span>←</span>
-          <span>Voltar à escolha de perfil</span>
+    <section class="access-panel" aria-labelledby="accessTitle">
+      <header class="access-header">
+        <a href="/" class="studio-brand">
+          <img src="/assets/logo/logo.png" alt="" width="54" height="54" id="authLogoImg">
+          <span>Casa da Foto Studio</span>
         </a>
-        <span style="font-weight: 600;">Seleção de fotos</span>
-      </div>
-
-      <!-- Container Central do Formulário -->
-      <div class="auth-content-container">
-        
-        <!-- Logo Oficial Visível no Mobile (quando painel lateral estiver oculto) -->
-        <div class="auth-mobile-logo-header">
-          <div class="auth-mobile-logo-box">
-            <img src="assets/logo/logo.png" alt="Logo Oficial Casa da Foto" class="auth-mobile-logo-img">
+        <a class="access-link" href="/login.html">Escolher perfil</a>
+      </header>
+      <div class="access-content">
+        <p class="studio-eyebrow">Área do cliente</p>
+        <h1 id="accessTitle">Suas fotos</h1>
+        <p class="access-intro">Use o login e a senha enviados pelo fotógrafo responsável pelo seu ensaio.</p>
+        <form class="access-form" id="formLoginCliente">
+          <label for="clienteLogin">Login</label>
+          <input id="clienteLogin" name="login" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" required>
+          <label for="clienteSenha">Senha</label>
+          <div class="access-password">
+            <input id="clienteSenha" name="senha" type="password" autocomplete="current-password" required>
+            <button class="access-toggle" type="button" data-password-toggle="clienteSenha" aria-controls="clienteSenha">Mostrar</button>
           </div>
-          <div>
-            <div class="auth-mobile-brand-title">ESTÚDIO CASA DA FOTO</div>
-            <div class="auth-mobile-brand-sub">Momentos que ficam</div>
-          </div>
-        </div>
-
-        <span class="auth-overline">ÁREA DO CLIENTE</span>
-        <h1 class="auth-title">Seus momentos estão aqui.</h1>
-        <p class="auth-subtitle">Use o login e a senha enviados pelo seu fotógrafo para acessar a seleção de fotos.</p>
-
-        <!-- Formulário de Acesso do Cliente -->
-        <form id="formLoginCliente">
-          
-          <!-- Campo Login / E-mail -->
-          <div class="auth-form-group">
-            <label for="clienteLogin" class="field-label">Login fornecido pelo fotógrafo</label>
-            <div class="auth-input-wrapper">
-              <span class="auth-input-icon-left">👤</span>
-              <input 
-                type="text" 
-                id="clienteLogin" 
-                class="auth-input-field" 
-                placeholder="Digite o login recebido" 
-                value="cliente@exemplo.com" 
-                required
-              >
-            </div>
-          </div>
-
-          <!-- Campo Senha -->
-          <div class="auth-form-group">
-            <label for="clienteSenha" class="field-label">Senha fornecida pelo fotógrafo</label>
-            <div class="auth-input-wrapper">
-              <span class="auth-input-icon-left">🔒</span>
-              <input 
-                type="password" 
-                id="clienteSenha" 
-                class="auth-input-field" 
-                placeholder="Digite a senha recebida" 
-                value="" 
-                required
-              >
-              <span class="auth-input-icon-right" id="togglePassEyeCliente" title="Mostrar/ocultar senha">👁</span>
-            </div>
-          </div>
-
-          <!-- Opção: Manter Conectado -->
-          <div class="auth-remember-row" style="background: rgba(140, 95, 53, 0.07); border: 1px solid rgba(197, 155, 109, 0.35); border-radius: 12px; padding: 0.75rem 1rem; margin-bottom: 0.85rem; display: flex; align-items: center; justify-content: space-between; transition: all 0.2s ease;">
-            <label style="display: flex; align-items: center; gap: 0.65rem; cursor: pointer; user-select: none; margin: 0; font-size: 0.92rem; font-weight: 600; color: #2D1E16;">
-              <input type="checkbox" id="chkManterConectadoCliente" checked style="accent-color: #8C5F35; width: 19px; height: 19px; cursor: pointer;">
-              <span>Manter conectado</span>
-            </label>
-            <span style="font-size: 0.78rem; color: #8C5F35; font-weight: 600; background: #FFF; padding: 0.2rem 0.55rem; border-radius: 6px; border: 1px solid rgba(197, 155, 109, 0.25);">Sessão salva</span>
-          </div>
-
-          <!-- Opção: Mostrar Senha -->
-          <div class="auth-row-options">
-            <label style="display: flex; align-items: center; gap: 0.45rem; cursor: pointer; user-select: none;">
-              <input type="checkbox" id="chkShowPassCliente" style="accent-color: #8C5F35;">
-              <span>Mostrar senha</span>
-            </label>
-          </div>
-
-          <!-- Botão de Ação -->
-          <button type="submit" class="btn-auth-action" id="btnAcessarFotos">
-            <span>Acessar minhas fotos</span>
-            <span>→</span>
-          </button>
-
-          <div class="auth-bottom-hint" style="margin-top: 0.6rem; margin-bottom: 1.5rem;">
-            Preencha os dois campos com os dados recebidos.
-          </div>
-
+          <label class="access-remember"><input type="checkbox" id="chkManterConectadoCliente"> Manter conectado neste dispositivo</label>
+          <button class="studio-btn studio-btn-primary" type="submit" id="btnAcessarFotos">Acessar minhas fotos</button>
         </form>
-
-        <!-- Card de Aviso Informativo -->
-        <div class="auth-info-banner">
-          <span style="font-size: 1.2rem; color: #9E744B; flex-shrink: 0;">ⓘ</span>
-          <div>
-            <strong>Ainda não recebeu seus dados de acesso?</strong>
-            <span>Solicite o login e a senha ao fotógrafo responsável pelo seu ensaio. Não é necessário criar uma conta.</span>
-          </div>
-        </div>
-
+        <p class="access-help">Precisa dos dados de acesso? Peça ao fotógrafo responsável pelo seu ensaio.</p>
       </div>
-
-      <!-- Rodapé do Painel Direito -->
-      <div class="auth-footer-strip">
-        <span>Casa da Foto Studio · Momentos que ficam</span>
-        <span>Português (Brasil)</span>
-      </div>
-
-    </main>
-
-  </div>
-
-  <!-- Script para alternância de visualização de senha -->
-  <script>
-    const passFieldCli = document.getElementById('clienteSenha');
-    const chkShowCli = document.getElementById('chkShowPassCliente');
-    const eyeBtnCli = document.getElementById('togglePassEyeCliente');
-
-    function togglePasswordCli() {
-      if (passFieldCli.type === 'password') {
-        passFieldCli.type = 'text';
-        chkShowCli.checked = true;
-      } else {
-        passFieldCli.type = 'password';
-        chkShowCli.checked = false;
-      }
-    }
-
-    chkShowCli.addEventListener('change', () => {
-      passFieldCli.type = chkShowCli.checked ? 'text' : 'password';
-    });
-
-    eyeBtnCli.addEventListener('click', togglePasswordCli);
-  </script>
-
-  <script src="app.js?v=luxo4"></script>
+      <footer class="access-footer">
+        <span>© Casa da Foto Studio</span>
+      </footer>
+    </section>
+  </main>
+  <script src="/app.js?v=estudio2"></script>
 </body>
 </html>
