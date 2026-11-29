@@ -49,7 +49,7 @@
     <nav class="admin-section-nav" aria-label="Seções da administração">
       <a href="#identidade" class="studio-btn">Identidade</a>
       <a href="#painelMarcaDagua" class="studio-btn">Marca d’água</a>
-      <a href="#clientesAdmin" class="studio-btn">Clientes</a>
+      <a href="/clientes.html" class="studio-btn">Clientes</a>
       <a href="#galeriasAdmin" class="studio-btn">Galerias</a>
       <a href="#portfolioAdmin" class="studio-btn">Portfólio</a>
       <a href="#pacotesAdmin" class="studio-btn">Pacotes</a>
@@ -59,21 +59,12 @@
       <a href="#blocoDiagnostico" class="studio-btn">Diagnóstico</a>
     </nav>
 
-    <section class="admin-card-panel" id="clientesAdmin" aria-labelledby="clientesAdminTitulo">
-      <h2 class="panel-title" id="clientesAdminTitulo">Clientes</h2>
-      <form id="formClienteAdmin" method="post">
-        <div class="form-row-2col">
-          <label class="field-label">Nome <input class="field-input" name="nome" autocomplete="name" required></label>
-          <label class="field-label">E-mail <input class="field-input" name="email" type="email" autocomplete="email" required></label>
-          <label class="field-label">Login <input class="field-input" name="login" autocomplete="username"></label>
-          <label class="field-label">Telefone <input class="field-input" name="telefone" type="tel" autocomplete="tel"></label>
-          <label class="field-label">Senha <input class="field-input" name="senha" type="password" autocomplete="new-password" minlength="8" required></label>
-        </div>
-        <button type="submit" class="btn-salvar-admin">Cadastrar cliente</button>
-        <button type="button" class="studio-btn" id="cancelarEdicaoCliente" hidden>Cancelar edição</button>
-        <p role="status"></p>
-      </form>
-      <div id="listaClientesAdmin"></div>
+    <section class="admin-card-panel flex space-between align-center wrap gap-md" id="clientesAdmin">
+      <div>
+        <h2 class="panel-title">Clientes</h2>
+        <p class="panel-desc mb-none">Abra a lista para cadastrar clientes, atualizar acessos e conferir suas galerias.</p>
+      </div>
+      <a href="/clientes.html" class="studio-btn studio-btn-primary">Abrir clientes</a>
     </section>
 
     <!-- ==============================================================

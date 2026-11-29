@@ -149,7 +149,30 @@ def test_upload_assinado():
             assert admin.request(f'/api/galeria/{gid}/fotos')['totais']['total'] == 1
 
 
+def test_cadastro_cliente_vinculado():
+    with studio() as client:
+        admin, owner, visitor = client(), client(), client()
+        admin.request('/api/auth/login-admin', 'POST', ADMIN)
+        gid = admin.request('/api/galerias', 'POST', {'nome': 'Retratos'}, status=201)['galeria_id']
+        another = admin.request('/api/galerias', 'POST', {'nome': 'Externo'}, status=201)['galeria_id']
+        credentials = {'nome': 'Cliente novo', 'email': 'novo@example.test', 'telefone': '(65) 99999-1234', 'senha': 'cliente-teste-2026'}
+        admin.request('/api/clientes', 'POST', {**credentials, 'galeria_id': gid + 100}, status=404)
+        assert admin.request('/api/clientes')['clientes'] == []
+        cid = admin.request('/api/clientes', 'POST', {**credentials, 'galeria_id': gid}, status=201)['id']
+        assert admin.request('/api/clientes')['clientes'][0]['total_galerias'] == 1
+        visit = owner.request('/api/auth/login-cliente', 'POST', {'login': credentials['email'].upper(), 'senha': credentials['senha']})
+        assert [item['id'] for item in visit['galerias']] == [gid]
+        assert owner.request(f'/api/galeria/{gid}/fotos')['fotos'] == []
+        owner.request(f'/api/galeria/{another}/fotos', status=404)
+        owner.request(f'/api/clientes/{cid}/galerias', status=403)
+        visitor.request('/api/clientes', status=401)
+        admin.request(f'/api/clientes/{cid}', 'PUT', {'galeria_id': gid})
+        assert len(admin.request(f'/api/galeria/{gid}/destinatarios')) == 1
+        assert [item['id'] for item in admin.request(f'/api/clientes/{cid}/galerias')['galerias']] == [gid]
+
+
 if __name__ == '__main__':
     test_novas_funcionalidades()
     test_upload_assinado()
+    test_cadastro_cliente_vinculado()
     print('test_novas_funcoes: OK')

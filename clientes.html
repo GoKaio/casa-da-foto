@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Clientes | Casa Da Foto</title>
+  <link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body class="studio-site studio-ui">
+  <header class="studio-header">
+    <div class="studio-wrap studio-header-inner">
+      <a href="/" class="studio-brand">
+        <img id="headerLogoImg" src="/assets/logo/logo.png" alt="" width="54" height="54">
+        <span>Casa Da Foto</span>
+      </a>
+      <nav class="studio-work-nav" aria-label="Navegação do estúdio">
+        <a href="/projetos.html">Projetos</a>
+        <a href="/clientes.html" aria-current="page">Clientes</a>
+        <a href="/galeria-config.html">Galerias</a>
+        <button type="button" onclick="logoutUsuario()">Sair</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="content-wrap-wide client-directory">
+    <div class="work-heading">
+      <div>
+        <h1>Clientes</h1>
+        <p>Gerencie os cadastros e os acessos às galerias do estúdio.</p>
+      </div>
+      <div class="work-actions">
+        <button type="button" class="studio-btn" id="exportarClientes" disabled>Exportar CSV</button>
+        <button type="button" class="studio-btn studio-btn-primary" id="adicionarCliente" disabled>Adicionar cliente</button>
+      </div>
+    </div>
+    <section class="admin-card-panel" aria-label="Clientes cadastrados">
+      <div class="client-toolbar">
+        <label class="field-label" for="buscarCliente">Buscar cliente</label>
+        <input class="field-input" type="search" id="buscarCliente" placeholder="Nome, e-mail, login ou telefone">
+        <p id="estadoClientes" role="status">Carregando clientes…</p>
+        <button type="button" class="studio-btn" id="recarregarClientes" hidden>Tentar novamente</button>
+      </div>
+      <div class="table-scroll" id="tabelaClientes" hidden>
+        <table>
+          <thead><tr><th scope="col">Cliente e login</th><th scope="col">Contato</th><th scope="col">Galerias</th><th scope="col">Ações</th></tr></thead>
+          <tbody id="linhasClientes"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <dialog class="client-dialog" id="dialogoCliente" aria-labelledby="tituloEditarCliente">
+    <h2 class="panel-title" id="tituloEditarCliente">Adicionar cliente</h2>
+    <form id="formCliente" method="post">
+      <div class="form-row-2col">
+        <label class="field-label">Nome completo <input class="field-input" name="nome" autocomplete="name" maxlength="120" required></label>
+        <label class="field-label">E-mail <input class="field-input" name="email" type="email" maxlength="150" autocomplete="email" required></label>
+        <label class="field-label">Telefone <input class="field-input" name="telefone" type="tel" maxlength="25" autocomplete="tel"></label>
+        <label class="field-label">Login alternativo <input class="field-input" name="login" autocomplete="off" maxlength="150" placeholder="Em branco, usa o e-mail"></label>
+        <label class="field-label">Senha de acesso <input class="field-input" name="senha" type="password" autocomplete="new-password" minlength="8" maxlength="72" aria-describedby="dicaSenhaCliente" required></label>
+        <label class="field-label">Vincular à galeria (opcional)
+          <select class="field-select" name="galeria_id"><option value="">Vincular depois</option></select>
+        </label>
+      </div>
+      <p id="dicaSenhaCliente" class="field-hint-caption">Use pelo menos oito caracteres e informe a senha diretamente ao cliente.</p>
+      <p id="estadoFormCliente" role="status"></p>
+      <div class="flex wrap gap-sm">
+        <button type="submit" class="studio-btn studio-btn-primary" id="salvarCliente">Cadastrar cliente</button>
+        <button type="button" class="studio-btn" data-client-close>Cancelar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="client-dialog" id="dialogoGaleriasCliente" aria-labelledby="tituloGaleriasCliente">
+    <h2 class="panel-title" id="tituloGaleriasCliente">Galerias do cliente</h2>
+    <p id="estadoGaleriasCliente" role="status"></p>
+    <ul class="client-gallery-list" id="listaGaleriasCliente"></ul>
+    <div class="flex wrap gap-sm">
+      <button type="button" class="studio-btn studio-btn-primary" id="vincularClienteDialogo">Vincular galeria</button>
+      <button type="button" class="studio-btn" data-client-close>Fechar</button>
+    </div>
+  </dialog>
+  <script src="/app.js" defer></script>
+  <script src="/clientes.js" defer></script>
+</body>
+</html>

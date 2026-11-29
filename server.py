@@ -536,6 +536,9 @@ def api_login_gallery():
 
 
 CLIENT_FIELDS = 'id, nome, email, login, telefone, ativo'
+CLIENT_GALLERY_LINK = """(d.cliente_id = u.id OR (d.cliente_id IS NULL AND
+                  (LOWER(d.email)=LOWER(u.email) OR LOWER(d.email)=LOWER(u.login))))"""
+
 
 
 @app.get('/api/clientes')
@@ -543,10 +546,30 @@ CLIENT_FIELDS = 'id, nome, email, login, telefone, ativo'
 def api_get_clientes():
     conn = get_connection()
     try:
-        rows = conn.execute(f"SELECT {CLIENT_FIELDS} FROM usuarios WHERE tipo = 'cliente' ORDER BY nome, id").fetchall()
+        rows = conn.execute(f"""
+            SELECT {CLIENT_FIELDS}, (
+                SELECT COUNT(DISTINCT d.galeria_id) FROM destinatarios d WHERE {CLIENT_GALLERY_LINK}
+            ) AS total_galerias
+            FROM usuarios u WHERE tipo='cliente' ORDER BY LOWER(nome), id
+        """).fetchall()
         return json_response({'clientes': [dict(row) for row in rows]})
     finally:
         conn.close()
+
+
+@app.get('/api/clientes/<cliente_id:int>/galerias')
+@rate_limit()
+def api_get_cliente_galerias(cliente_id):
+    with closing(get_connection()) as conn:
+        if not get_cliente(conn, cliente_id):
+            return json_response({'error': 'Cliente não encontrado.'}, 404)
+        rows = conn.execute(f"""
+            SELECT DISTINCT g.id, g.nome, g.categoria, g.status_galeria
+            FROM galerias g JOIN destinatarios d ON d.galeria_id=g.id
+            JOIN usuarios u ON u.id=? WHERE {CLIENT_GALLERY_LINK}
+            ORDER BY g.id DESC
+        """, (cliente_id,)).fetchall()
+        return json_response({'galerias': [dict(row) for row in rows]})
 
 
 @app.post('/api/clientes')
@@ -559,7 +582,20 @@ def api_save_cliente(cliente_id=None):
         existing = get_cliente(conn, cliente_id) if cliente_id is not None else None
         if cliente_id is not None and not existing:
             return json_response({'error': 'Cliente não encontrado.'}, 404)
+        galeria_id = data.get('galeria_id')
+        if galeria_id is not None:
+            if type(galeria_id) is not int or not 0 < galeria_id < 2147483648:
+                return json_response({'error': 'Galeria inválida.'}, 400)
+            if not conn.execute('SELECT id FROM galerias WHERE id=?', (galeria_id,)).fetchone():
+                return json_response({'error': 'Galeria não encontrada.'}, 404)
         cliente = save_cliente(conn, data, existing)
+        if galeria_id is not None:
+            linked = conn.execute(f"""
+                SELECT d.id FROM destinatarios d JOIN usuarios u ON u.id=?
+                WHERE d.galeria_id=? AND {CLIENT_GALLERY_LINK} LIMIT 1
+            """, (cliente['id'], galeria_id)).fetchone()
+            if not linked:
+                link_cliente(conn, galeria_id, cliente)
         conn.commit()
         return json_response({'success': True, 'id': cliente['id'], 'cliente': cliente}, 200 if existing else 201)
     finally:

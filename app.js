@@ -124,22 +124,74 @@ async function logoutUsuario() {
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
+  const currentPage = window.location.pathname.split('/').pop() || 'index.html';
+  const urlParams = new URLSearchParams(window.location.search);
+  const explicitGallery = urlParams.get('id') || urlParams.get('galeria_id') || '';
+  const targetGalId = /^\d+$/.test(explicitGallery) ? explicitGallery : '';
+  const gParam = targetGalId ? `?id=${targetGalId}` : '';
+  const isDeliveryLogin = urlParams.get('next') === 'entrega';
+  const accessQuery = isDeliveryLogin ? `${gParam || '?'}${gParam ? '&' : ''}next=entrega` : gParam;
+  const destinationClient = `/${isDeliveryLogin ? 'entrega' : 'escolha-fotos'}.html${gParam}`;
+
+  const loginForms = [
+    ['formLoginAdmin', 'admin', 'login', '/admin.html'],
+    ['formLoginFotografo', 'fotografo', 'email', '/projetos.html'],
+    ['formLoginCliente', 'cliente', 'login', destinationClient],
+    ['formCodigoGaleria', 'acesso', 'codigo', destinationClient]
+  ];
+  for (const [formId, role, field, destination] of loginForms) {
+    const form = document.getElementById(formId);
+    if (!form) continue;
+    const status = form.querySelector('[role="status"]');
+    const submit = form.querySelector('button[type="submit"]');
+    submit.disabled = false;
+    const input = form.elements[field];
+    const remember = form.elements.manter;
+    const savedLogin = `studio_login_${role}`;
+    if (remember && localStorage.getItem(savedLogin)) {
+      input.value = localStorage.getItem(savedLogin);
+      remember.checked = true;
+    }
+
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const original = submit.textContent;
+      const value = input.value.trim();
+      status.textContent = '';
+      submit.disabled = true;
+      submit.textContent = 'Verificando…';
+      try {
+        const body = { [field]: value, manter: Boolean(remember?.checked) };
+        if (role === 'acesso' && targetGalId) body.galeria_id = Number(targetGalId);
+        if (form.elements.senha) body.senha = form.elements.senha.value;
+        await studioRequest(`/api/auth/${role === 'acesso' ? role : `login-${role}`}`, studioJson('POST', body));
+        sessionStorage.removeItem('cliente_galeria_id');
+        if (remember?.checked) localStorage.setItem(savedLogin, value);
+        else localStorage.removeItem(savedLogin);
+        window.location.replace(destination);
+      } catch (error) {
+        status.textContent = error.message;
+        submit.disabled = false;
+        submit.textContent = original;
+      }
+    });
+
+    if (role === 'acesso' && urlParams.has('codigo')) {
+      input.value = urlParams.get('codigo');
+      urlParams.delete('codigo');
+      window.history.replaceState(null, '', `${window.location.pathname}?${urlParams}`.replace(/\?$/, ''));
+      form.requestSubmit();
+    }
+  }
+
   const { user, galerias = [], error: sessionError } = await window.studioSession;
   const isAdmin = user?.tipo === 'admin';
   const isFoto = user?.tipo === 'fotografo';
   const isClient = ['cliente', 'galeria'].includes(user?.tipo);
   const isStaff = isAdmin || isFoto;
-  const currentPage = window.location.pathname.split('/').pop() || 'index.html';
-  const urlParams = new URLSearchParams(window.location.search);
-  const explicitGallery = urlParams.get('id') || urlParams.get('galeria_id') || '';
-  const targetGalId = /^\d+$/.test(explicitGallery) ? explicitGallery : '';
   const previousGallery = sessionStorage.getItem('cliente_galeria_id');
-  const activeGallery = galerias.find(galeria => String(galeria.id) === (targetGalId || previousGallery))
-    || galerias[0];
-  const gParam = targetGalId ? `?id=${targetGalId}` : '';
-  const isDeliveryLogin = urlParams.get('next') === 'entrega';
-  const accessQuery = isDeliveryLogin ? `${gParam || '?'}${gParam ? '&' : ''}next=entrega` : gParam;
-  const destinationClient = `/${isDeliveryLogin ? 'entrega' : 'escolha-fotos'}.html${gParam}`;
+  const activeGallery = targetGalId ? galerias.find(g => String(g.id) === targetGalId) :
+    galerias.find(g => String(g.id) === previousGallery) || galerias[0];
 
   if (activeGallery) sessionStorage.setItem('cliente_galeria_id', activeGallery.id);
   else sessionStorage.removeItem('cliente_galeria_id');
@@ -156,7 +208,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     window.location.replace('/admin-login.html');
     return;
   }
-  if ((currentPage === 'projetos.html' || currentPage.startsWith('galeria-')) && !isStaff) {
+  if ((['projetos.html', 'clientes.html'].includes(currentPage) || currentPage.startsWith('galeria-')) && !isStaff) {
     window.location.replace('/login-fotografo.html');
     return;
   }
@@ -292,166 +344,14 @@ document.addEventListener('DOMContentLoaded', async () => {
       nav.innerHTML = `
         <a href="${selection}" class="nav-item ${currentPage === 'escolha-fotos.html' ? 'active-nav' : ''}">${label}</a>
         <a href="/entrega.html${query}" class="nav-item ${currentPage === 'entrega.html' ? 'active-nav' : ''}">Entrega</a>
-        ${isStaff ? '<a href="/projetos.html" class="nav-item">Projetos</a>' : ''}
+        ${isStaff ? '<a href="/projetos.html" class="nav-item">Projetos</a><a href="/clientes.html" class="nav-item">Clientes</a>' : ''}
         ${isAdmin ? '<a href="/admin.html" class="nav-item nav-admin-btn">Painel Admin</a>' : ''}
       `;
       nav.append(logout);
     }
   }
 
-  const loginForms = [
-    ['formLoginAdmin', 'admin', 'login', '/admin.html'],
-    ['formLoginFotografo', 'fotografo', 'email', '/projetos.html'],
-    ['formLoginCliente', 'cliente', 'login', destinationClient],
-    ['formCodigoGaleria', 'acesso', 'codigo', destinationClient]
-  ];
-  for (const [formId, role, field, destination] of loginForms) {
-    const form = document.getElementById(formId);
-    if (!form) continue;
-    const status = form.querySelector('[role="status"]');
-    const submit = form.querySelector('button[type="submit"]');
-    const input = form.elements[field];
-    const remember = form.elements.manter;
-    const savedLogin = `studio_login_${role}`;
-    if (remember && localStorage.getItem(savedLogin)) {
-      input.value = localStorage.getItem(savedLogin);
-      remember.checked = true;
-    }
 
-    form.addEventListener('submit', async event => {
-      event.preventDefault();
-      const original = submit.textContent;
-      const value = input.value.trim();
-      status.textContent = '';
-      submit.disabled = true;
-      submit.textContent = 'Verificando…';
-      try {
-        const body = { [field]: value, manter: Boolean(remember?.checked) };
-        if (role === 'acesso' && targetGalId) body.galeria_id = Number(targetGalId);
-        if (form.elements.senha) body.senha = form.elements.senha.value;
-        const data = await studioRequest(`/api/auth/${role === 'acesso' ? role : `login-${role}`}`, studioJson('POST', body));
-        let redirect = destination;
-        if ((role === 'cliente' || role === 'acesso') && targetGalId &&
-            !data.galerias?.some(g => String(g.id) === targetGalId)) {
-          redirect = '/escolha-fotos.html';
-        }
-        sessionStorage.removeItem('cliente_galeria_id');
-        if (remember?.checked) localStorage.setItem(savedLogin, value);
-        else localStorage.removeItem(savedLogin);
-        window.location.replace(redirect);
-      } catch (error) {
-        status.textContent = error.message;
-        submit.disabled = false;
-        submit.textContent = original;
-      }
-    });
-
-    if (role === 'acesso' && urlParams.has('codigo')) {
-      input.value = urlParams.get('codigo');
-      urlParams.delete('codigo');
-      window.history.replaceState(null, '', `${window.location.pathname}?${urlParams}`.replace(/\?$/, ''));
-      form.requestSubmit();
-    }
-  }
-
-  const formCliente = document.getElementById('formClienteAdmin');
-  if (formCliente) {
-    const list = document.getElementById('listaClientesAdmin');
-    const cancel = document.getElementById('cancelarEdicaoCliente');
-    const status = formCliente.querySelector('[role="status"]');
-    const submit = formCliente.querySelector('[type="submit"]');
-    let editingId;
-
-    function resetForm() {
-      editingId = null;
-      formCliente.reset();
-      formCliente.elements.senha.required = true;
-      submit.textContent = 'Cadastrar cliente';
-      cancel.hidden = true;
-    }
-
-    async function renderClientes() {
-      const { clientes } = await studioRequest('/api/clientes');
-      list.replaceChildren();
-      if (!clientes.length) {
-        list.textContent = 'Nenhum cliente cadastrado.';
-        return;
-      }
-      for (const cliente of clientes) {
-        const row = document.createElement('div');
-        row.className = 'item-row-card';
-        const name = document.createElement('span');
-        name.textContent = [cliente.nome, cliente.email, cliente.telefone].filter(Boolean).join(' · ');
-        const actions = document.createElement('div');
-        actions.className = 'flex wrap gap-sm';
-        const gallery = document.createElement('button');
-        gallery.type = 'button';
-        gallery.className = 'studio-btn';
-        gallery.textContent = 'Nova galeria';
-        gallery.addEventListener('click', () => window.abrirModalNovoProjeto(cliente.id));
-        const edit = document.createElement('button');
-        edit.type = 'button';
-        edit.className = 'studio-btn';
-        edit.textContent = 'Editar';
-        edit.addEventListener('click', () => {
-          editingId = cliente.id;
-          for (const field of ['nome', 'email', 'login', 'telefone']) {
-            formCliente.elements[field].value = cliente[field] || '';
-          }
-          formCliente.elements.senha.value = '';
-          formCliente.elements.senha.required = false;
-          submit.textContent = 'Salvar alterações';
-          cancel.hidden = false;
-          status.textContent = 'Preencha a senha apenas se quiser alterá-la.';
-          formCliente.elements.nome.focus();
-        });
-        const remove = document.createElement('button');
-        remove.type = 'button';
-        remove.className = 'btn-delete-item';
-        remove.textContent = 'Excluir';
-        remove.addEventListener('click', async () => {
-          if (!confirm(`Excluir o cadastro de ${cliente.nome} e desvincular seu acesso às galerias?`)) return;
-          remove.disabled = true;
-          try {
-            await studioRequest(`/api/clientes/${cliente.id}`, { method: 'DELETE' });
-            if (editingId === cliente.id) resetForm();
-            status.textContent = 'Cliente excluído.';
-            await renderClientes();
-          } catch (error) {
-            status.textContent = error.message;
-            remove.disabled = false;
-          }
-        });
-        actions.append(gallery, edit, remove);
-        row.append(name, actions);
-        list.append(row);
-      }
-    }
-
-    cancel.addEventListener('click', () => {
-      resetForm();
-      status.textContent = '';
-    });
-    formCliente.addEventListener('submit', async event => {
-      event.preventDefault();
-      if (submit.disabled) return;
-      const data = Object.fromEntries(new FormData(formCliente));
-      if (!data.senha) delete data.senha;
-      submit.disabled = true;
-      try {
-        const path = editingId ? `/api/clientes/${editingId}` : '/api/clientes';
-        await studioRequest(path, studioJson(editingId ? 'PUT' : 'POST', data));
-        status.textContent = editingId ? 'Cadastro atualizado.' : 'Cliente cadastrado.';
-        resetForm();
-        await renderClientes();
-      } catch (error) {
-        status.textContent = error.message;
-      } finally {
-        submit.disabled = false;
-      }
-    });
-    renderClientes().catch(error => { list.textContent = error.message; });
-  }
 
   // ============================================================================
   // 3. PROTEÇÃO ANTI-CÓPIA DA GALERIA DO CLIENTE
@@ -638,9 +538,34 @@ document.addEventListener('DOMContentLoaded', async () => {
   const gridFotos = document.querySelector('.proofing-cards-grid');
   let salvandoSelecaoCliente = false;
   if (gridFotos && !activeProofId) {
-    gridFotos.textContent = 'Nenhuma galeria disponível. Aguarde o convite do estúdio.';
+    const state = document.createElement('div');
+    state.className = 'proofing-state';
+    const title = document.createElement('h2');
+    title.textContent = 'Minhas galerias';
+    const message = document.createElement('p');
+    message.textContent = isStaff ? 'Selecione uma galeria no painel para abrir a prévia.' :
+      targetGalId && galerias.length ? 'Esta galeria não está vinculada ao seu acesso.' :
+      'Você entrou na sua conta. O estúdio ainda precisa vincular uma galeria a este cadastro.';
+    state.append(title, message);
+    for (const item of galerias) {
+      const link = document.createElement('a');
+      link.className = 'studio-btn';
+      link.href = `/escolha-fotos.html?id=${encodeURIComponent(item.id)}`;
+      link.textContent = item.nome;
+      state.append(link);
+    }
+    if (targetGalId && !isStaff) {
+      const code = document.createElement('a');
+      code.className = 'studio-btn';
+      code.href = `/acesso.html?id=${targetGalId}#formCodigoGaleria`;
+      code.textContent = 'Tenho um código para esta galeria';
+      state.append(code);
+    }
+    gridFotos.replaceChildren(state);
     document.getElementById('btnEnviarSelecao').disabled = true;
     document.getElementById('selectionTop').hidden = true;
+    document.querySelector('.proofing-summary-col').hidden = true;
+    document.getElementById('mobileStickyActionBar').hidden = true;
   }
   if (gridFotos && activeProofId) {
     let fotosGlobais = [];

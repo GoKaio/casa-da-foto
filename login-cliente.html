@@ -25,9 +25,9 @@
       <div class="access-content">
         <p class="studio-eyebrow">Área do cliente</p>
         <h1 id="accessTitle">Suas fotos</h1>
-        <p class="access-intro">Use o login e a senha enviados pelo fotógrafo responsável pelo seu ensaio.</p>
+        <p class="access-intro">Entre com o e-mail, telefone ou login cadastrado pelo estúdio e sua senha.</p>
         <form class="access-form" id="formLoginCliente" method="post">
-          <label for="clienteLogin">Login</label>
+          <label for="clienteLogin">E-mail, telefone ou login</label>
           <input id="clienteLogin" name="login" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" required>
           <label for="clienteSenha">Senha</label>
           <div class="access-password">
@@ -35,7 +35,7 @@
             <button class="access-toggle" type="button" data-password-toggle="clienteSenha" aria-controls="clienteSenha">Mostrar</button>
           </div>
           <label class="access-remember"><input type="checkbox" id="chkManterConectadoCliente" name="manter"> Manter conectado neste dispositivo</label>
-          <button class="studio-btn studio-btn-primary" type="submit" id="btnAcessarFotos">Acessar minhas fotos</button>
+          <button class="studio-btn studio-btn-primary" type="submit" id="btnAcessarFotos" disabled>Acessar minhas fotos</button>
           <p role="status" class="access-feedback"></p>
         </form>
         <a class="access-link" data-gallery-code-link href="/acesso.html#formCodigoGaleria">Tenho um código de galeria</a>

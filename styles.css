@@ -6053,3 +6053,24 @@ html, body {
 @media (prefers-reduced-motion: reduce) {
   .studio-toast { animation: none; transition: none; }
 }
+
+.client-directory { padding-block-end: var(--space-xl); }
+.client-toolbar { display: grid; gap: var(--space-sm); padding-block-end: var(--space-md); }
+.client-toolbar .field-label { max-width: 32rem; }
+.client-directory table { min-width: 38rem; }
+.client-directory td > a { display: inline-block; margin-block-end: var(--space-xs); }
+.client-directory td .block { overflow-wrap: anywhere; }
+.client-dialog {
+  width: min(42rem, calc(100% - 1.5rem));
+  max-height: calc(100dvh - 1.5rem);
+  border: var(--control-border);
+  border-radius: var(--radius-dialog);
+  padding: var(--space-lg);
+  background: var(--surface);
+  color: var(--text-dark);
+  overflow: auto;
+}
+.client-dialog::backdrop { background: #211913b3; }
+.client-dialog .form-row-2col { margin-block: var(--space-md); }
+.client-gallery-list { display: grid; gap: var(--space-sm); list-style: none; padding-inline-start: 0; }
+.client-gallery-list li { padding: var(--space-sm); border: var(--control-border); border-radius: var(--radius-control); }
