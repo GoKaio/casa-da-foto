@@ -11,9 +11,9 @@
   <!-- Fontes de Luxo e Editorial -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="/portal.css?v=estudio2">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/portal.css">
 </head>
 <body>
 
@@ -27,7 +27,7 @@
           <span class="brand-subtitle">Galeria de Escolha • Prova Protegida</span>
         </div>
       </a>
-      <div id="headerClientInfo" style="font-size: 0.85rem; font-weight: 600; color: var(--text-secondary);"></div>
+      <div id="headerClientInfo" class="text-semibold"></div>
     </div>
   </header>
 
@@ -52,7 +52,7 @@
     <div class="welcome-hero">
       <p class="portal-eyebrow">Seleção de fotos</p>
       <h1 class="client-greeting" id="albumTitleText">Carregando ensaio...</h1>
-      <p id="albumSubtitleText" style="color: var(--text-secondary); font-size: 0.95rem;">Clique no coração para marcar suas fotos prediletas.</p>
+      <p id="albumSubtitleText">Clique no coração para marcar suas fotos prediletas.</p>
     </div>
 
     <!-- 2. Barra de Progresso com Contador (Selecionadas vs Limite Contratado) -->
@@ -64,7 +64,7 @@
 
       <div class="progress-bar-container">
         <div class="progress-track">
-          <div class="progress-fill" id="progressBarFill" style="width: 0%;"></div>
+          <div class="progress-fill" id="progressBarFill"></div>
         </div>
       </div>
 
@@ -79,11 +79,11 @@
 
     <!-- Feedback de Carregamento -->
     <div id="loadingGalleryState" class="portal-state" role="status">
-      <p style="font-size: 1.1rem; font-weight: 500;">Carregando fotos do ensaio...</p>
+      <p class="carregando-suas-galerias-description">Carregando fotos do ensaio...</p>
     </div>
 
     <!-- 3. Grade de Fotos com Escudo Transparente (Shield Layer) e Marca d'Água -->
-    <div class="photos-grid" id="photosGrid" style="display: none;"></div>
+    <div class="photos-grid initially-hidden" id="photosGrid"></div>
 
   </main>
 
@@ -155,6 +155,10 @@
 
       try {
         const response = await fetch(`/api/portal/${encodeURIComponent(currentToken)}/album/${encodeURIComponent(currentAlbumId)}`);
+        if (response.status === 401) {
+          window.location.replace(`/acesso.html?id=${encodeURIComponent(currentAlbumId)}`);
+          return;
+        }
         const data = await response.json();
 
         if (!response.ok) {
@@ -228,7 +232,7 @@
 
       if (selectedCount > maxIncluded) {
         const extras = selectedCount - maxIncluded;
-        counterText.innerHTML = `<strong>${selectedCount}</strong> de <strong>${maxIncluded}</strong> inclusas no pacote (<span style="color:#EF4444;font-weight:700;">+${extras} fotos extras</span>)`;
+        counterText.innerHTML = `<strong>${selectedCount}</strong> de <strong>${maxIncluded}</strong> inclusas no pacote (<span class="text-danger text-bold">+${extras} fotos extras</span>)`;
         fillBar.classList.add('over-limit');
       } else {
         counterText.innerHTML = `<strong>${selectedCount}</strong> de <strong>${maxIncluded}</strong> fotos selecionadas`;
@@ -240,7 +244,7 @@
       const grid = document.getElementById('photosGrid');
 
       if (photosList.length === 0) {
-        grid.innerHTML = '<p style="grid-column: 1/-1; text-align: center; color: var(--text-secondary); padding: 4rem;">Nenhuma foto foi adicionada a este ensaio ainda.</p>';
+        grid.innerHTML = '<p class="studio-state gallery-empty">Nenhuma foto foi adicionada a este ensaio ainda.</p>';
         return;
       }
 

@@ -13,86 +13,8 @@
   <!-- Google Fonts: Luxury Editorial & UI Sans -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,600&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,400&family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="styles.css?v=estudio2">
-  <script>
-    if (!sessionStorage.getItem('admin_autenticado') && localStorage.getItem('admin_autenticado') === 'true') {
-      sessionStorage.setItem('admin_autenticado', 'true');
-      sessionStorage.setItem('admin_nome', localStorage.getItem('admin_nome') || 'Administrador');
-    }
-    if (!sessionStorage.getItem('admin_autenticado')) {
-      window.location.replace('admin-login.html');
-    }
-  </script>
-  <style>
-    .admin-dash-container {
-      max-width: 1200px;
-      margin: 2.5rem auto;
-      padding: 0 1.5rem;
-    }
-    .admin-section-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 2rem;
-      margin-bottom: 2.5rem;
-    }
-    @media (max-width: 850px) {
-      .admin-dash-container {
-        padding: 0 0.85rem;
-        margin: 1.5rem auto;
-      }
-      .admin-section-grid {
-        grid-template-columns: 1fr;
-        gap: 1.5rem;
-      }
-      .item-row-card {
-        flex-direction: column;
-        align-items: flex-start;
-        gap: 0.65rem;
-        padding: 0.85rem;
-      }
-      .btn-delete-item {
-        width: 100%;
-        text-align: center;
-        padding: 0.5rem;
-      }
-    }
-    .badge-admin-status {
-      background: #FAF2E8;
-      color: #9E744B;
-      border: 1px solid #D8CAB9;
-      padding: 0.25rem 0.75rem;
-      border-radius: 9999px;
-      font-size: 0.75rem;
-      font-weight: 700;
-    }
-    .item-row-card {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 0.75rem 1rem;
-      background: #FAF5EE;
-      border: 1px solid #E8DDD0;
-      border-radius: 10px;
-      margin-bottom: 0.65rem;
-    }
-    .btn-delete-item {
-      background: #FFF;
-      border: 1px solid #D9534F;
-      color: #D9534F;
-      border-radius: 6px;
-      padding: 0.35rem 0.75rem;
-      font-size: 0.75rem;
-      cursor: pointer;
-      font-weight: 600;
-      transition: all 0.2s;
-    }
-    .btn-delete-item:hover {
-      background: #D9534F;
-      color: #FFF;
-    }
-  </style>
+  <link rel="stylesheet" href="/styles.css">
 </head>
 <body class="studio-site studio-ui">
 
@@ -108,7 +30,7 @@
         <a href="/projetos.html">Projetos</a>
         <a href="/galeria-config.html">Galerias</a>
         <a href="/entrega.html" target="_blank" rel="noopener">Entrega</a>
-        <button type="button" onclick="logoutAdmin()">Sair</button>
+        <button type="button" onclick="logoutUsuario()">Sair</button>
       </nav>
     </div>
   </header>
@@ -127,6 +49,7 @@
     <nav class="admin-section-nav" aria-label="Seções da administração">
       <a href="#identidade" class="studio-btn">Identidade</a>
       <a href="#painelMarcaDagua" class="studio-btn">Marca d’água</a>
+      <a href="#clientesAdmin" class="studio-btn">Clientes</a>
       <a href="#galeriasAdmin" class="studio-btn">Galerias</a>
       <a href="#portfolioAdmin" class="studio-btn">Portfólio</a>
       <a href="#pacotesAdmin" class="studio-btn">Pacotes</a>
@@ -136,35 +59,52 @@
       <a href="#blocoDiagnostico" class="studio-btn">Diagnóstico</a>
     </nav>
 
+    <section class="admin-card-panel" id="clientesAdmin" aria-labelledby="clientesAdminTitulo">
+      <h2 class="panel-title" id="clientesAdminTitulo">Clientes</h2>
+      <form id="formClienteAdmin" method="post">
+        <div class="form-row-2col">
+          <label class="field-label">Nome <input class="field-input" name="nome" autocomplete="name" required></label>
+          <label class="field-label">E-mail <input class="field-input" name="email" type="email" autocomplete="email" required></label>
+          <label class="field-label">Login <input class="field-input" name="login" autocomplete="username"></label>
+          <label class="field-label">Telefone <input class="field-input" name="telefone" type="tel" autocomplete="tel"></label>
+          <label class="field-label">Senha <input class="field-input" name="senha" type="password" autocomplete="new-password" minlength="8" required></label>
+        </div>
+        <button type="submit" class="btn-salvar-admin">Cadastrar cliente</button>
+        <button type="button" class="studio-btn" id="cancelarEdicaoCliente" hidden>Cancelar edição</button>
+        <p role="status"></p>
+      </form>
+      <div id="listaClientesAdmin"></div>
+    </section>
+
     <!-- ==============================================================
          BLOCO 0: LOGOTIPO OFICIAL DO ESTÚDIO & MARCA D'ÁGUA
          ============================================================== -->
-    <div class="admin-card-panel" style="margin-bottom: 2rem; background: #FAF5EE; border: 1.5px solid #D8CAB9;">
-      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; margin-bottom: 1rem;">
+    <div class="admin-card-panel mb-xl warm-surface studio-settings-panel">
+      <div class="flex space-between align-center wrap gap-md mb-md">
         <div>
-          <h2 id="identidade" class="panel-title" style="margin: 0;">👑 Logotipo Oficial do Estúdio (Cabeçalho, Telas de Login & Marca d'água)</h2>
-          <p class="panel-desc" style="margin-top: 4px; margin-bottom: 0;">
+          <h2 id="identidade" class="panel-title margin-none">👑 Logotipo Oficial do Estúdio (Cabeçalho, Telas de Login & Marca d'água)</h2>
+          <p class="panel-desc mb-none panel-desc-description">
             Substitua a logomarca oficial do estúdio. Ela é exibida no cabeçalho do site, no topo de <strong>todas as telas de login</strong> (Cliente, Fotógrafo e Admin) e transformada automaticamente em marca d'água protetora sobre todas as fotos das galerias dos clientes.
           </p>
         </div>
-        <span class="preview-pill-tag" style="background: #2D1D14; color: #FAF5EE; font-weight: 700;">Logo Ativa & Marca d'água</span>
+        <span class="preview-pill-tag text-bold preview-pill-tag-caption">Logo Ativa & Marca d'água</span>
       </div>
 
-      <div style="display: flex; align-items: center; gap: 2rem; flex-wrap: wrap;">
-        <div style="background: #FFF; padding: 1rem; border-radius: 12px; border: 1px solid #D8CAB9; text-align: center; min-width: 170px;">
-          <img id="imgLogoAdminPreview" src="assets/logo/logo.png" alt="Logotipo Oficial" style="max-height: 80px; max-width: 160px; object-fit: contain; display: block; margin: 0 auto;">
-          <span style="font-size: 0.72rem; color: #7A6A5E; margin-top: 6px; display: block;">Logotipo Atual</span>
+      <div class="flex align-center gap-xl wrap">
+        <div class="white-surface pad-md text-center studio-logo-preview">
+          <img id="imgLogoAdminPreview" src="assets/logo/logo.png" alt="Logotipo Oficial" class="block">
+          <span class="text-muted block logotipo-atual-caption">Logotipo Atual</span>
         </div>
 
-        <div style="flex: 1; min-width: 280px;">
-          <label class="field-label" style="font-weight: 700;">Selecione o novo arquivo de Logo do seu Computador:</label>
-          <div style="display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap;">
-            <input type="file" id="inputUploadLogo" accept="image/png,image/jpeg,image/webp" class="field-input" style="flex: 1; padding: 0.45rem;" onchange="previewNovaLogo(event)">
-            <button type="button" onclick="salvarNovaLogo();" class="btn-salvar-admin" id="btnSalvarLogo" style="white-space: nowrap; padding: 0.65rem 1.4rem;">
+        <div class="flex-grow asset-upload-fields">
+          <label class="field-label text-bold">Selecione o novo arquivo de Logo do seu Computador:</label>
+          <div class="flex align-center wrap gap-controls">
+            <input type="file" id="inputUploadLogo" accept="image/png,image/jpeg,image/webp" class="field-input flex-grow" onchange="previewNovaLogo(event)">
+            <button type="button" onclick="salvarNovaLogo();" class="btn-salvar-admin nowrap" id="btnSalvarLogo">
               💾 Atualizar Logotipo e Marca d'água
             </button>
           </div>
-          <span class="field-hint-caption" style="margin-top: 0.5rem;">Formatos recomendados: PNG transparente ou JPG de alta resolução.</span>
+          <span class="field-hint-caption mt-sm">Formatos recomendados: PNG transparente ou JPG de alta resolução.</span>
         </div>
       </div>
     </div>
@@ -172,27 +112,27 @@
     <!-- ==============================================================
          BLOCO 0.3: POSICIONAMENTO E TAMANHO DA MARCA D'ÁGUA
          ============================================================== -->
-    <div class="admin-card-panel" style="margin-bottom: 2rem; background: #FAF5EE; border: 1.5px solid #D8CAB9;" id="painelMarcaDagua">
-      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.25rem;">
+    <div class="admin-card-panel mb-xl warm-surface" id="painelMarcaDagua">
+      <div class="flex space-between align-center wrap gap-md bloco-diagnostico-group-2">
         <div>
-          <h2 class="panel-title" style="margin: 0;">🛡️ Posicionamento e Tamanho da Marca d'Água</h2>
-          <p class="panel-desc" style="margin-top: 4px; margin-bottom: 0;">
+          <h2 class="panel-title margin-none">🛡️ Posicionamento e Tamanho da Marca d'Água</h2>
+          <p class="panel-desc mb-none panel-desc-description">
             Escolha <strong>onde</strong> e <strong>qual o tamanho</strong> da marca d'água que protege as fotos nas galerias e na visão dos clientes.
           </p>
         </div>
-        <span class="preview-pill-tag" style="background: #8C5F35; color: #FAF5EE; font-weight: 700;">Proteção Visual</span>
+        <span class="preview-pill-tag text-bold preview-pill-tag-caption-2">Proteção Visual</span>
       </div>
 
-      <div style="display: grid; grid-template-columns: 1.2fr 1fr; gap: 2rem; align-items: start;" class="watermark-grid-responsive">
+      <div class="watermark-grid-responsive grid gap-xl watermark-grid-responsive-group-3">
         
         <!-- Coluna Esquerda: Controles -->
         <div>
           <!-- 1. Posição da Marca d'Água -->
-          <div style="margin-bottom: 1.5rem;">
-            <label class="field-label" style="font-weight: 700; display: block; margin-bottom: 0.5rem;">
+          <div class="mb-lg">
+            <label class="field-label text-bold block mb-sm">
               1. Aonde posicionar a marca d'água:
             </label>
-            <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.6rem; max-width: 440px;" id="gridBotoesPosicao">
+            <div id="gridBotoesPosicao" class="grid">
               <button type="button" class="btn-pos-watermark" data-pos="top-left" onclick="selecionarPosicaoMarca('top-left')">
                 ↖ Superior Esq.
               </button>
@@ -215,46 +155,46 @@
           </div>
 
           <!-- 2. Tamanho da Marca d'Água -->
-          <div style="margin-bottom: 1.5rem;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
-              <label class="field-label" style="font-weight: 700; margin: 0;">2. Tamanho da marca d'água:</label>
-              <span id="labelTamanhoVal" style="font-size: 0.9rem; font-weight: 800; color: #8C5F35;">55% (Médio)</span>
+          <div class="mb-lg">
+            <div class="flex space-between align-center watermark-grid-responsive-group-2">
+              <label class="field-label text-bold margin-none">2. Tamanho da marca d'água:</label>
+              <span id="labelTamanhoVal" class="text-brown">55% (Médio)</span>
             </div>
             
-            <div style="display: flex; gap: 0.5rem; margin-bottom: 0.75rem; flex-wrap: wrap;" id="presetsTamanho">
+            <div id="presetsTamanho" class="flex gap-sm wrap">
               <button type="button" class="btn-preset-size" data-tam="30" onclick="ajustarTamanhoPreset(30, '30% (Pequeno)')">Pequeno (30%)</button>
               <button type="button" class="btn-preset-size active" data-tam="55" onclick="ajustarTamanhoPreset(55, '55% (Médio)')">Médio (55%)</button>
               <button type="button" class="btn-preset-size" data-tam="75" onclick="ajustarTamanhoPreset(75, '75% (Grande)')">Grande (75%)</button>
               <button type="button" class="btn-preset-size" data-tam="90" onclick="ajustarTamanhoPreset(90, '90% (Extra Grande)')">Extra Grande (90%)</button>
             </div>
 
-            <input type="range" id="rangeTamanhoMarca" min="15" max="95" value="55" step="5" class="custom-slider" style="width: 100%;" oninput="atualizarTamanhoSlider(this.value)">
+            <input type="range" id="rangeTamanhoMarca" min="15" max="95" value="55" step="5" class="custom-slider full-width" oninput="atualizarTamanhoSlider(this.value)">
           </div>
 
           <!-- 3. Opacidade / Visibilidade -->
-          <div style="margin-bottom: 1.5rem;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
-              <label class="field-label" style="font-weight: 700; margin: 0;">3. Opacidade / Visibilidade:</label>
-              <span id="labelOpacidadeVal" style="font-size: 0.9rem; font-weight: 800; color: #8C5F35;">35% (Padrão)</span>
+          <div class="mb-lg">
+            <div class="flex space-between align-center watermark-grid-responsive-group-2">
+              <label class="field-label text-bold margin-none">3. Opacidade / Visibilidade:</label>
+              <span id="labelOpacidadeVal" class="text-brown">35% (Padrão)</span>
             </div>
-            <input type="range" id="rangeOpacidadeMarca" min="10" max="90" value="35" step="5" class="custom-slider" style="width: 100%;" oninput="atualizarOpacidadeSlider(this.value)">
+            <input type="range" id="rangeOpacidadeMarca" min="10" max="90" value="35" step="5" class="custom-slider full-width" oninput="atualizarOpacidadeSlider(this.value)">
           </div>
 
-          <button type="button" onclick="salvarConfigMarcaDagua();" class="btn-salvar-admin" id="btnSalvarMarcaDagua" style="padding: 0.75rem 1.6rem; font-size: 0.92rem;">
+          <button type="button" onclick="salvarConfigMarcaDagua();" class="btn-salvar-admin" id="btnSalvarMarcaDagua">
             💾 Salvar Configurações da Marca d'Água
           </button>
         </div>
 
         <!-- Coluna Direita: Live Preview -->
         <div>
-          <label class="field-label" style="font-weight: 700; display: block; margin-bottom: 0.5rem;">
+          <label class="field-label text-bold block mb-sm">
             👁️ Pré-visualização em Tempo Real na Foto:
           </label>
-          <div style="position: relative; width: 100%; max-width: 380px; height: 260px; border-radius: 14px; overflow: hidden; border: 2px solid #C4A482; box-shadow: 0 4px 16px rgba(45, 29, 20, 0.12); margin: 0 auto; background: #2D1D14;">
-            <img src="/assets/images/capa-estudio.jpg" id="previewWatermarkBg" alt="Exemplo de ensaio fotográfico" style="width: 100%; height: 100%; object-fit: cover; display: block;" onerror="this.src='assets/logo/logo.png'">
-            <div id="previewWatermarkOverlay" style="position: absolute; inset: 0; pointer-events: none; background-image: url('assets/logo/logo.png'); background-repeat: no-repeat; background-position: center center; background-size: 55% auto; opacity: 0.35; transition: all 0.2s ease;"></div>
+          <div class="full-width watermark-grid-responsive-group">
+            <img src="/assets/images/capa-estudio.jpg" id="previewWatermarkBg" alt="Exemplo de ensaio fotográfico" onerror="this.src='assets/logo/logo.png'" class="full-width block">
+            <div id="previewWatermarkOverlay"></div>
           </div>
-          <span style="font-size: 0.74rem; color: #7A6A5E; text-align: center; display: block; margin-top: 0.5rem;">
+          <span class="text-muted text-center block mt-sm como-o-cliente-vera-a-caption">
             Como o cliente verá a foto protegida na galeria e na seleção
           </span>
         </div>
@@ -265,32 +205,32 @@
     <!-- ==============================================================
          BLOCO 0.5: FOTO DAS TELAS DE LOGIN
          ============================================================== -->
-    <div class="admin-card-panel" style="margin-bottom: 2rem; background: #FAF5EE; border: 1.5px solid #D8CAB9;">
-      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; margin-bottom: 1rem;">
+    <div class="admin-card-panel mb-xl warm-surface studio-settings-panel">
+      <div class="flex space-between align-center wrap gap-md mb-md">
         <div>
-          <h2 class="panel-title" style="margin: 0;">🖼️ Foto de Destaque das Telas de Login (Painel Lateral)</h2>
-          <p class="panel-desc" style="margin-top: 4px; margin-bottom: 0;">
+          <h2 class="panel-title margin-none">🖼️ Foto de Destaque das Telas de Login (Painel Lateral)</h2>
+          <p class="panel-desc mb-none panel-desc-description">
             Personalize a foto principal de ensaio que aparece em destaque lateral nas telas de acesso (Login do Cliente, Fotógrafo e Administrador).
           </p>
         </div>
-        <span class="preview-pill-tag" style="background: #2D1D14; color: #FAF5EE; font-weight: 700;">Destaque de Login</span>
+        <span class="preview-pill-tag text-bold preview-pill-tag-caption">Destaque de Login</span>
       </div>
 
-      <div style="display: flex; align-items: center; gap: 2rem; flex-wrap: wrap;">
-        <div style="background: #FFF; padding: 0.5rem; border-radius: 12px; border: 1px solid #D8CAB9; text-align: center; width: 170px; height: 125px; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center;">
-          <img id="imgLoginAdminPreview" src="/assets/images/capa-estudio.jpg" alt="Foto Atual de Login" style="max-height: 95px; width: 100%; object-fit: cover; border-radius: 8px;">
-          <span style="font-size: 0.7rem; color: #7A6A5E; margin-top: 4px; display: block;">Foto Atual</span>
+      <div class="flex align-center gap-xl wrap">
+        <div class="white-surface text-center flex flex-column align-center justify-center login-image-preview">
+          <img id="imgLoginAdminPreview" src="/assets/images/capa-estudio.jpg" alt="Foto Atual de Login" class="full-width">
+          <span class="text-muted block foto-atual-caption">Foto Atual</span>
         </div>
 
-        <div style="flex: 1; min-width: 280px;">
-          <label class="field-label" style="font-weight: 700;">Selecione a nova foto de login do seu Computador:</label>
-          <div style="display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap;">
-            <input type="file" id="inputUploadFotoLogin" accept="image/png,image/jpeg,image/webp" class="field-input" style="flex: 1; padding: 0.45rem;" onchange="previewNovaFotoLogin(event)">
-            <button type="button" onclick="salvarNovaFotoLogin();" class="btn-salvar-admin" id="btnSalvarFotoLogin" style="white-space: nowrap; padding: 0.65rem 1.4rem;">
+        <div class="flex-grow asset-upload-fields">
+          <label class="field-label text-bold">Selecione a nova foto de login do seu Computador:</label>
+          <div class="flex align-center wrap gap-controls">
+            <input type="file" id="inputUploadFotoLogin" accept="image/png,image/jpeg,image/webp" class="field-input flex-grow" onchange="previewNovaFotoLogin(event)">
+            <button type="button" onclick="salvarNovaFotoLogin();" class="btn-salvar-admin nowrap" id="btnSalvarFotoLogin">
               💾 Salvar Foto das Telas de Login
             </button>
           </div>
-          <span class="field-hint-caption" style="margin-top: 0.5rem;">Formatos recomendados: JPG ou PNG em alta resolução (orientação vertical ou quadrada).</span>
+          <span class="field-hint-caption mt-sm">Formatos recomendados: JPG ou PNG em alta resolução (orientação vertical ou quadrada).</span>
         </div>
       </div>
     </div>
@@ -298,40 +238,39 @@
     <!-- ==============================================================
          BLOCO 0.8: GESTÃO DE GALERIAS & ENSAIOS DO ESTÚDIO
          ============================================================== -->
-    <div class="admin-card-panel" style="margin-bottom: 2rem; background: #FAF5EE; border: 1.5px solid #D8CAB9;">
-      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.25rem;">
+    <div class="admin-card-panel mb-xl warm-surface studio-settings-panel">
+      <div class="flex space-between align-center wrap gap-md bloco-diagnostico-group-2">
         <div>
-          <h2 id="galeriasAdmin" class="panel-title" style="margin: 0;">👑 Galerias & Ensaios de Clientes</h2>
-          <p class="panel-desc" style="margin-top: 4px; margin-bottom: 0;">
+          <h2 id="galeriasAdmin" class="panel-title margin-none">👑 Galerias & Ensaios de Clientes</h2>
+          <p class="panel-desc mb-none panel-desc-description">
             Gerencie todas as galerias de seleção e entrega de fotos dos seus clientes. Clique em <strong>Configurar</strong> para gerenciar fotos, limites e preferências.
           </p>
         </div>
-        <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
-          <span class="preview-pill-tag" id="countGaleriasAdmin" style="background: #2D1D14; color: #FAF5EE; font-weight: 700; margin: 0;">Carregando...</span>
-          <button type="button" onclick="window.abrirModalNovoProjeto()" class="btn-salvar-admin" style="padding: 0.55rem 1.2rem; font-size: 0.84rem; display: inline-flex; align-items: center; gap: 5px;">
+        <div class="flex align-center wrap gap-controls">
+          <span class="preview-pill-tag text-bold margin-none" id="countGaleriasAdmin">Carregando...</span>
+          <button type="button" onclick="window.abrirModalNovoProjeto()" class="btn-salvar-admin inline-flex align-center btn-salvar-admin-button">
             <span>+ Cadastrar Nova Galeria</span>
           </button>
-          <a href="projetos.html" class="btn-salvar-admin" style="background: #FAF5EE; color: #8C5F35; border: 1.5px solid #C59B6D; text-decoration: none; padding: 0.55rem 1.2rem; font-size: 0.84rem; display: inline-flex; align-items: center; gap: 5px;" title="Ver quadro Kanban com etapas dos ensaios">
+          <a href="projetos.html" class="btn-salvar-admin warm-surface text-brown inline-flex align-center btn-salvar-admin-link" title="Ver quadro Kanban com etapas dos ensaios">
             <span>📋 Quadro Kanban ↗</span>
           </a>
         </div>
       </div>
 
       <!-- Barra de Busca Rápida -->
-      <div style="margin-bottom: 1rem;">
+      <div class="mb-md">
         <input 
           type="text" 
           id="inputBuscaGaleriaAdmin" 
-          class="field-input" 
+          class="field-input full-width white-surface"
           placeholder="🔍 Buscar galeria por nome do cliente ou ensaio..." 
           oninput="renderizarGaleriasAdmin()"
-          style="width: 100%; max-width: 420px; background: #FFF;"
         >
       </div>
 
       <!-- Lista de Galerias -->
-      <div id="listaGaleriasAdmin" style="max-height: 480px; overflow-y: auto; padding-right: 4px;">
-        <div style="text-align: center; color: #999; padding: 2rem;">Carregando galerias cadastradas...</div>
+      <div id="listaGaleriasAdmin">
+        <div class="text-center pad-xl carregando-historico-de-auditoria-group">Carregando galerias cadastradas...</div>
       </div>
     </div>
 
@@ -341,50 +280,49 @@
       <!-- ==============================================================
            BLOCO 1: GERENCIAR CATEGORIAS DO SITE
            ============================================================== -->
-      <div class="admin-card-panel" style="margin-bottom: 0;">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.25rem;">
-          <h2 id="portfolioAdmin" class="panel-title" style="margin: 0;">🏷️ Categorias do Site</h2>
-          <span class="preview-pill-tag" id="countCategorias" style="margin: 0;">0 cadastradas</span>
+      <div class="admin-card-panel mb-none">
+        <div class="flex space-between align-center bloco-diagnostico-group-2">
+          <h2 id="portfolioAdmin" class="panel-title margin-none">🏷️ Categorias do Site</h2>
+          <span class="preview-pill-tag margin-none" id="countCategorias">0 cadastradas</span>
         </div>
         <p class="panel-desc">Estas categorias aparecem como botões de filtro no início e no carrossel do site.</p>
 
         <!-- Formulário Adicionar Categoria -->
-        <form id="formAddCategoria" onsubmit="event.preventDefault(); adicionarCategoria();" style="margin-bottom: 1.5rem;">
-          <div style="display: flex; gap: 0.65rem;">
+        <form id="formAddCategoria" onsubmit="event.preventDefault(); adicionarCategoria();" class="mb-lg">
+          <div class="flex form-add-categoria-group">
             <input 
               type="text" 
               id="inputNovaCategoria" 
-              class="field-input" 
+              class="field-input flex-grow"
               placeholder="Ex: Ensaio Família, Gestante, Bebê, Casal, Retrato..." 
               required
-              style="flex: 1;"
             >
-            <button type="submit" class="btn-salvar-admin" style="white-space: nowrap;">
+            <button type="submit" class="btn-salvar-admin nowrap">
               + Adicionar
             </button>
           </div>
           <span class="field-hint-caption">O site começou zerado; adicione as categorias desejadas.</span>
         </form>
 
-        <h3 style="font-size: 0.9rem; color: #2D1D14; margin-bottom: 0.75rem; font-weight: 700;">Categorias Atuais no Site:</h3>
-        <div id="listaCategorias" style="max-height: 280px; overflow-y: auto; padding-right: 4px;">
+        <h3 class="text-bold fotos-ativas-no-carrossel-heading">Categorias Atuais no Site:</h3>
+        <div id="listaCategorias">
           <!-- Carregado via JS -->
-          <div style="text-align: center; color: #999; padding: 1.5rem;">Nenhuma categoria cadastrada ainda.</div>
+          <div class="text-center pad-lg carregando-historico-de-auditoria-group">Nenhuma categoria cadastrada ainda.</div>
         </div>
       </div>
 
       <!-- ==============================================================
            BLOCO 2: GERENCIAR FOTOS DO SITE (CARROSSEL)
            ============================================================== -->
-      <div class="admin-card-panel" style="margin-bottom: 0;">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.25rem;">
-          <h2 class="panel-title" style="margin: 0;">📸 Fotos do Carrossel</h2>
-          <span class="preview-pill-tag" id="countFotos" style="margin: 0;">0 publicadas</span>
+      <div class="admin-card-panel mb-none">
+        <div class="flex space-between align-center bloco-diagnostico-group-2">
+          <h2 class="panel-title margin-none">📸 Fotos do Carrossel</h2>
+          <span class="preview-pill-tag margin-none" id="countFotos">0 publicadas</span>
         </div>
         <p class="panel-desc">Suba fotos do seu computador para exibir no carrossel de fotos da página inicial.</p>
 
         <!-- Formulário Adicionar Foto -->
-        <form id="formAddFoto" onsubmit="event.preventDefault(); adicionarFoto();" style="margin-bottom: 1.5rem;">
+        <form id="formAddFoto" onsubmit="event.preventDefault(); adicionarFoto();" class="mb-lg">
           <div class="form-field-group">
             <label class="field-label">Título do Registro</label>
             <input type="text" id="inputTituloFoto" class="field-input" placeholder="Ex: Sessão Família Silva no Jardim" required>
@@ -399,24 +337,24 @@
             </div>
             <div>
               <label class="field-label">Foto do Computador</label>
-              <input type="file" id="inputFotoArquivoUpload" accept="image/*" class="field-input" style="padding: 0.45rem;" required onchange="previewFotoNovaSite(event)">
+              <input type="file" id="inputFotoArquivoUpload" accept="image/*" class="field-input" required onchange="previewFotoNovaSite(event)">
             </div>
           </div>
 
-          <div id="previewFotoNovaContainer" style="display: none; margin-bottom: 1rem; align-items: center; gap: 1rem; background: #FAF5EE; padding: 0.75rem; border-radius: 8px; border: 1px dashed #D8CAB9;">
-            <img id="imgPreviewFotoNova" src="" style="width: 70px; height: 50px; object-fit: cover; border-radius: 6px;">
-            <span style="font-size: 0.78rem; color: #2D1D14; font-weight: 600;" id="txtPreviewFotoNovaNome"></span>
+          <div id="previewFotoNovaContainer" class="initially-hidden mb-md align-center gap-md warm-surface">
+            <img id="imgPreviewFotoNova" src="">
+            <span id="txtPreviewFotoNovaNome" class="text-semibold"></span>
           </div>
 
-          <button type="submit" class="btn-salvar-admin" id="btnPublicarFotoSite" style="width: 100%; justify-content: center;">
+          <button type="submit" class="btn-salvar-admin full-width justify-center" id="btnPublicarFotoSite">
             + Publicar Foto no Site
           </button>
         </form>
 
-        <h3 style="font-size: 0.9rem; color: #2D1D14; margin-bottom: 0.75rem; font-weight: 700;">Fotos Ativas no Carrossel:</h3>
-        <div id="listaFotos" style="max-height: 320px; overflow-y: auto; padding-right: 4px;">
+        <h3 class="text-bold fotos-ativas-no-carrossel-heading">Fotos Ativas no Carrossel:</h3>
+        <div id="listaFotos">
           <!-- Carregado via JS -->
-          <div style="text-align: center; color: #999; padding: 1.5rem;">Nenhuma foto publicada ainda.</div>
+          <div class="text-center pad-lg carregando-historico-de-auditoria-group">Nenhuma foto publicada ainda.</div>
         </div>
       </div>
 
@@ -425,20 +363,20 @@
     <!-- ==============================================================
          BLOCO 3: GERENCIAR PACOTES DE ENSAIO DO SITE
          ============================================================== -->
-    <div class="admin-card-panel" style="margin-bottom: 2.5rem; background: #FAF5EE; border: 1.5px solid #D8CAB9;">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.25rem; flex-wrap: wrap; gap: 0.5rem;">
+    <div class="admin-card-panel warm-surface admin-card-panel-group">
+      <div class="flex space-between align-center wrap gap-sm bloco-diagnostico-group-2">
         <div>
-          <h2 id="pacotesAdmin" class="panel-title" style="margin: 0;">🎁 Pacotes de Ensaio do Site</h2>
-          <p class="panel-desc" style="margin-top: 4px; margin-bottom: 0;">
+          <h2 id="pacotesAdmin" class="panel-title margin-none">🎁 Pacotes de Ensaio do Site</h2>
+          <p class="panel-desc mb-none panel-desc-description">
             Cadastre pacotes com fotos diretamente do seu computador, valores e detalhes para exibição na página <strong>pacotes.html</strong>.
           </p>
         </div>
-        <span class="preview-pill-tag" id="countPacotes" style="margin: 0; font-weight: 700;">0 cadastrados</span>
+        <span class="preview-pill-tag margin-none text-bold" id="countPacotes">0 cadastrados</span>
       </div>
 
       <!-- Formulário para Criar Pacote -->
-      <form id="formAddPacote" onsubmit="event.preventDefault(); adicionarPacoteAdmin();" style="margin-bottom: 1.75rem; background: #FFF; padding: 1.25rem; border-radius: 12px; border: 1px solid #E8DDD0;">
-        <div class="admin-grid-2col" style="margin-bottom: 1rem;">
+      <form id="formAddPacote" onsubmit="event.preventDefault(); adicionarPacoteAdmin();" class="white-surface">
+        <div class="admin-grid-2col mb-md">
           <div>
             <label class="field-label">Título do Pacote *</label>
             <input type="text" id="inputTituloPacote" class="field-input" placeholder="Ex: Ensaio Família Completo" required>
@@ -449,12 +387,12 @@
           </div>
         </div>
 
-        <div style="margin-bottom: 1rem;">
+        <div class="mb-md">
           <label class="field-label">Foto do Pacote do seu Computador *</label>
-          <input type="file" id="inputFotoPacoteUpload" accept="image/*" class="field-input" style="padding: 0.45rem;" required onchange="previewFotoPacote(event)">
-          <div id="previewPacoteContainer" style="display: none; margin-top: 0.65rem; align-items: center; gap: 1rem; background: #FAF5EE; padding: 0.75rem; border-radius: 8px; border: 1px dashed #D8CAB9;">
-            <img id="imgPreviewPacote" src="" style="width: 80px; height: 60px; object-fit: cover; border-radius: 6px;">
-            <span style="font-size: 0.78rem; color: #2D1D14; font-weight: 600;" id="txtPreviewPacoteNome"></span>
+          <input type="file" id="inputFotoPacoteUpload" accept="image/*" class="field-input" required onchange="previewFotoPacote(event)">
+          <div id="previewPacoteContainer" class="initially-hidden align-center gap-md warm-surface">
+            <img id="imgPreviewPacote" src="">
+            <span id="txtPreviewPacoteNome" class="text-semibold"></span>
           </div>
         </div>
 
@@ -463,40 +401,40 @@
           <textarea id="inputDescricaoPacote" class="field-input" rows="3" placeholder="Ex: 1 hora de sessão, 20 fotos digitais tratadas em alta resolução e orientação de poses..."></textarea>
         </div>
 
-        <button type="submit" class="btn-salvar-admin" id="btnSalvarPacote" style="width: 100%; justify-content: center; padding: 0.75rem;">
+        <button type="submit" class="btn-salvar-admin full-width justify-center" id="btnSalvarPacote">
           + Cadastrar e Publicar Pacote no Site
         </button>
       </form>
 
-      <h3 style="font-size: 0.95rem; color: #2D1D14; margin-bottom: 0.75rem; font-weight: 700;">Pacotes Ativos em Exibição:</h3>
-      <div id="listaPacotes" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1rem;">
+      <h3 class="text-bold fotografos-ativos-no-sistema-heading">Pacotes Ativos em Exibição:</h3>
+      <div id="listaPacotes" class="grid gap-md">
         <!-- Carregado via JS -->
-        <div style="text-align: center; color: #999; padding: 1.5rem; grid-column: 1 / -1;">Carregando pacotes...</div>
+        <div class="text-center pad-lg carregando-pacotes-group">Carregando pacotes...</div>
       </div>
     </div>
 
     <!-- ==============================================================
          BLOCO 4: PERSONALIZAR TEXTOS DA TELA INICIAL (HOME)
          ============================================================== -->
-    <div class="admin-card-panel" style="margin-bottom: 2rem;">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.25rem; flex-wrap: wrap; gap: 1rem;">
+    <div class="admin-card-panel mb-xl">
+      <div class="flex space-between align-center wrap gap-md bloco-diagnostico-group-2">
         <div>
-          <h2 id="textosAdmin" class="panel-title" style="margin: 0;">✏️ Personalizar Textos da Tela Inicial</h2>
-          <p class="panel-desc" style="margin-top: 4px;">Altere os títulos, slogans, história e dados de contato que aparecem no site público.</p>
+          <h2 id="textosAdmin" class="panel-title margin-none">✏️ Personalizar Textos da Tela Inicial</h2>
+          <p class="panel-desc panel-desc-description">Altere os títulos, slogans, história e dados de contato que aparecem no site público.</p>
         </div>
-        <div style="display: flex; gap: 0.5rem;">
-          <button type="button" onclick="carregarTextosAdmin();" class="preview-pill-tag" style="cursor: pointer; border: 1px solid #D8CAB9; background: #FFF; font-weight: 600;">
+        <div class="flex gap-sm">
+          <button type="button" onclick="carregarTextosAdmin();" class="preview-pill-tag white-surface text-semibold preview-pill-tag-button-2">
             🔄 Recarregar Textos
           </button>
         </div>
       </div>
 
       <form id="formTextosSite" onsubmit="event.preventDefault(); salvarTextosSite();">
-        <div class="admin-grid-2col-wide" style="margin-bottom: 1.5rem;">
+        <div class="admin-grid-2col-wide mb-lg">
           
           <!-- Coluna 1: Topo e Hero -->
-          <div style="background: #FAF5EE; padding: 1.25rem; border-radius: 12px; border: 1px solid #E8DDD0;">
-            <h3 style="font-size: 0.95rem; font-weight: 700; color: #2D1D14; margin-bottom: 1rem; border-bottom: 1px solid #E8DDD0; padding-bottom: 0.5rem;">
+          <div class="warm-surface admin-grid-2col-wide-group">
+            <h3 class="text-bold mb-md contato-sobre-o-estudio-heading">
               🏷️ Topo & Apresentação (Hero)
             </h3>
 
@@ -517,13 +455,13 @@
 
             <div class="form-field-group">
               <label class="field-label" for="txtHeroDescricao">Descrição Principal do Estúdio</label>
-              <textarea id="txtHeroDescricao" class="field-input" rows="4" style="resize: vertical;" placeholder="Apresentação do estúdio..." required></textarea>
+              <textarea id="txtHeroDescricao" class="field-input" rows="4" placeholder="Apresentação do estúdio..." required></textarea>
             </div>
           </div>
 
           <!-- Coluna 2: Contato e Sobre -->
-          <div style="background: #FAF5EE; padding: 1.25rem; border-radius: 12px; border: 1px solid #E8DDD0;">
-            <h3 style="font-size: 0.95rem; font-weight: 700; color: #2D1D14; margin-bottom: 1rem; border-bottom: 1px solid #E8DDD0; padding-bottom: 0.5rem;">
+          <div class="warm-surface admin-grid-2col-wide-group">
+            <h3 class="text-bold mb-md contato-sobre-o-estudio-heading">
               📞 Contato & Sobre o Estúdio
             </h3>
 
@@ -555,17 +493,17 @@
 
             <div class="form-field-group">
               <label class="field-label" for="txtSobreTexto">Texto Completo da Seção "Sobre"</label>
-              <textarea id="txtSobreTexto" class="field-input" rows="3" style="resize: vertical;" placeholder="História e valores..." required></textarea>
+              <textarea id="txtSobreTexto" class="field-input" rows="3" placeholder="História e valores..." required></textarea>
             </div>
           </div>
 
         </div>
 
-        <div style="display: flex; gap: 1rem; justify-content: flex-end; align-items: center; flex-wrap: wrap;">
-          <button type="button" onclick="restaurarTextosPadrao();" style="background: none; border: 1px solid #D8CAB9; color: #7A6A5E; padding: 0.6rem 1.25rem; border-radius: 8px; font-size: 0.85rem; font-weight: 600; cursor: pointer;">
+        <div class="flex gap-md align-center wrap form-textos-site-group">
+          <button type="button" onclick="restaurarTextosPadrao();" class="text-muted text-semibold restaurar-valores-padrao-button">
             Restaurar Valores Padrão
           </button>
-          <button type="submit" class="btn-salvar-admin" id="btnSalvarTextos" style="padding: 0.65rem 1.75rem; font-size: 0.9rem;">
+          <button type="submit" class="btn-salvar-admin" id="btnSalvarTextos">
             💾 Salvar Alterações na Tela Inicial
           </button>
         </div>
@@ -574,34 +512,34 @@
          BLOCO 5: MENSAGENS E CONTATOS RECEBIDOS PELO SITE
          ============================================================== -->
     <div class="admin-card-panel">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-        <h2 id="mensagensAdmin" class="panel-title" style="margin: 0;">✉️ Mensagens de Clientes Recebidas</h2>
-        <span class="preview-pill-tag" id="countContatos" style="margin: 0;">0 mensagens</span>
+      <div class="flex space-between align-center mb-md">
+        <h2 id="mensagensAdmin" class="panel-title margin-none">✉️ Mensagens de Clientes Recebidas</h2>
+        <span class="preview-pill-tag margin-none" id="countContatos">0 mensagens</span>
       </div>
       <p class="panel-desc">Contatos e solicitações enviadas através do formulário na página inicial do site.</p>
       
-      <div id="listaContatos" style="max-height: 250px; overflow-y: auto;">
-        <div style="text-align: center; color: #999; padding: 1.5rem;">Nenhuma mensagem recebida ainda.</div>
+      <div id="listaContatos">
+        <div class="text-center pad-lg carregando-historico-de-auditoria-group">Nenhuma mensagem recebida ainda.</div>
       </div>
     </div>
 
     <!-- ==============================================================
          BLOCO 6: GERENCIAR LOGINS DE FOTÓGRAFOS DO ESTÚDIO
          ============================================================== -->
-    <div class="admin-card-panel" style="margin-bottom: 2rem; background: #FAF5EE; border: 1.5px solid #D8CAB9;" id="blocoFotografos">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.25rem; flex-wrap: wrap; gap: 0.5rem;">
+    <div class="admin-card-panel mb-xl warm-surface" id="blocoFotografos">
+      <div class="flex space-between align-center wrap gap-sm bloco-diagnostico-group-2">
         <div>
-          <h2 class="panel-title" style="margin: 0;">📷 Gestão de Logins dos Fotógrafos</h2>
-          <p class="panel-desc" style="margin-top: 4px; margin-bottom: 0;">
+          <h2 class="panel-title margin-none">📷 Gestão de Logins dos Fotógrafos</h2>
+          <p class="panel-desc mb-none panel-desc-description">
             Cadastre fotógrafos da equipe com nome, e-mail e senha. Eles poderão acessar a área de <strong>Projetos</strong> e <strong>Configuração da Galeria</strong> através da tela de login do fotógrafo.
           </p>
         </div>
-        <span class="preview-pill-tag" id="countFotografos" style="margin: 0; font-weight: 700; background: #352319; color: #FAF5EE;">0 fotógrafos</span>
+        <span class="preview-pill-tag margin-none text-bold" id="countFotografos">0 fotógrafos</span>
       </div>
 
       <!-- Formulário para Criar Login de Fotógrafo -->
-      <form id="formAddFotografo" onsubmit="event.preventDefault(); adicionarFotografoAdmin();" style="margin-bottom: 1.75rem; background: #FFF; padding: 1.25rem; border-radius: 12px; border: 1px solid #E8DDD0;">
-        <div class="admin-grid-fotografo" style="margin-bottom: 1rem;">
+      <form id="formAddFotografo" onsubmit="event.preventDefault(); adicionarFotografoAdmin();" class="white-surface">
+        <div class="admin-grid-fotografo mb-md">
           <div>
             <label class="field-label">Nome Completo *</label>
             <input type="text" id="inputNomeFotografo" class="field-input" placeholder="Ex: Carlos Albuquerque" required>
@@ -615,89 +553,70 @@
             <input type="password" id="inputSenhaFotografo" class="field-input" placeholder="Mínimo 4 caracteres" minlength="4" required>
           </div>
           <div>
-            <button type="submit" class="btn-salvar-admin" id="btnSalvarFotografo" style="white-space: nowrap; padding: 0.65rem 1.4rem;">
+            <button type="submit" class="btn-salvar-admin nowrap" id="btnSalvarFotografo">
               + Cadastrar Fotógrafo
             </button>
           </div>
         </div>
-        <span class="field-hint-caption" style="margin-top: 0.5rem; display: block;">O fotógrafo utilizará este e-mail e senha na página <a href="login-fotografo.html" target="_blank" style="color: #9E744B; font-weight: 700; text-decoration: underline;">Login do Fotógrafo</a>.</span>
+        <span class="field-hint-caption mt-sm block">O fotógrafo utilizará este e-mail e senha na página <a href="login-fotografo.html" target="_blank" class="text-bold login-do-fotografo-link">Login do Fotógrafo</a>.</span>
       </form>
 
-      <h3 style="font-size: 0.95rem; color: #2D1D14; margin-bottom: 0.75rem; font-weight: 700;">Fotógrafos Ativos no Sistema:</h3>
-      <div id="listaFotografos" style="display: flex; flex-direction: column; gap: 0.65rem;">
-        <div style="text-align: center; color: #999; padding: 1.5rem;">Carregando fotógrafos...</div>
+      <h3 class="text-bold fotografos-ativos-no-sistema-heading">Fotógrafos Ativos no Sistema:</h3>
+      <div id="listaFotografos" class="flex flex-column">
+        <div class="text-center pad-lg carregando-historico-de-auditoria-group">Carregando fotógrafos...</div>
       </div>
     </div>
 
     <!-- ==============================================================
          BLOCO 7: CENTRAL DE DIAGNÓSTICO, LOG DE ERROS & AUDITORIA
          ============================================================== -->
-    <div class="admin-card-panel" style="margin-bottom: 2rem; background: #FAF5EE; border: 1.5px solid #D8CAB9;" id="blocoDiagnostico">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.25rem; flex-wrap: wrap; gap: 0.5rem;">
+    <div class="admin-card-panel mb-xl warm-surface" id="blocoDiagnostico">
+      <div class="flex space-between align-center wrap gap-sm bloco-diagnostico-group-2">
         <div>
-          <h2 class="panel-title" style="margin: 0;">🚨 Central de Diagnóstico & Log de Erros</h2>
-          <p class="panel-desc" style="margin-top: 4px; margin-bottom: 0;">
+          <h2 class="panel-title margin-none">🚨 Central de Diagnóstico & Log de Erros</h2>
+          <p class="panel-desc mb-none panel-desc-description">
             Monitore falhas em tempo real capturadas no frontend e backend, além do histórico de auditoria de acessos e bloqueios de segurança.
           </p>
         </div>
-        <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
-          <button type="button" onclick="carregarLogsDiagnostico();" class="preview-pill-tag" style="cursor: pointer; border: 1px solid #D8CAB9; background: #FFF; font-weight: 600;">
+        <div class="flex gap-sm align-center wrap">
+          <button type="button" onclick="carregarLogsDiagnostico();" class="preview-pill-tag white-surface text-semibold preview-pill-tag-button-2">
             🔄 Atualizar Logs
           </button>
-          <button type="button" onclick="limparLogsErro();" class="preview-pill-tag" style="cursor: pointer; border: 1px solid #E57373; background: #FFEBEE; color: #C62828; font-weight: 600;">
+          <button type="button" onclick="limparLogsErro();" class="preview-pill-tag text-semibold preview-pill-tag-button">
             🧹 Limpar Erros
           </button>
         </div>
       </div>
 
       <!-- Abas de Visualização: Erros do Sistema vs Auditoria de Acessos -->
-      <div style="display: flex; gap: 0.5rem; margin-bottom: 1rem; border-bottom: 1px solid #D8CAB9; padding-bottom: 0.5rem;">
-        <button type="button" id="tabBtnErros" onclick="alternarTabLog('erros')" style="padding: 6px 14px; border-radius: 6px; font-weight: 700; font-size: 0.85rem; border: none; cursor: pointer; background: #2D1D14; color: #FAF5EE;">
+      <div class="flex gap-sm mb-md bloco-diagnostico-group">
+        <button type="button" id="tabBtnErros" onclick="alternarTabLog('erros')" class="text-bold">
           ⚠️ Erros do Sistema (<span id="countErrosTotal">0</span>)
         </button>
-        <button type="button" id="tabBtnAudit" onclick="alternarTabLog('audit')" style="padding: 6px 14px; border-radius: 6px; font-weight: 600; font-size: 0.85rem; border: 1px solid #D8CAB9; cursor: pointer; background: #FFF; color: #7A6A5E;">
+        <button type="button" id="tabBtnAudit" onclick="alternarTabLog('audit')" class="text-semibold white-surface text-muted">
           🛡️ Auditoria de Segurança (<span id="countAuditTotal">0</span>)
         </button>
       </div>
 
       <!-- Container 1: Tabela de Erros -->
-      <div id="containerTabErros" style="display: block;">
-        <div id="listaErrosSistema" style="max-height: 380px; overflow-y: auto; background: #FFF; border: 1px solid #E8DDD0; border-radius: 8px; padding: 0.75rem;">
-          <div style="text-align: center; color: #999; padding: 1.5rem;">Nenhum erro registrado no sistema. Tudo funcionando 100%!</div>
+      <div id="containerTabErros" class="block">
+        <div id="listaErrosSistema" class="white-surface">
+          <div class="text-center pad-lg carregando-historico-de-auditoria-group">Nenhum erro registrado no sistema. Tudo funcionando 100%!</div>
         </div>
       </div>
 
       <!-- Container 2: Tabela de Auditoria -->
-      <div id="containerTabAudit" style="display: none;">
-        <div id="listaAuditoriaSeguranca" style="max-height: 380px; overflow-y: auto; background: #FFF; border: 1px solid #E8DDD0; border-radius: 8px; padding: 0.75rem;">
-          <div style="text-align: center; color: #999; padding: 1.5rem;">Carregando histórico de auditoria...</div>
+      <div id="containerTabAudit" class="initially-hidden">
+        <div id="listaAuditoriaSeguranca" class="white-surface">
+          <div class="text-center pad-lg carregando-historico-de-auditoria-group">Carregando histórico de auditoria...</div>
         </div>
       </div>
     </div>
 
   </main>
 
-  <script src="app.js?v=estudio2"></script>
+  <script src="/app.js"></script>
   <script>
-    // Proteção de Acesso Administrativo
-    if (!sessionStorage.getItem('admin_autenticado')) {
-      if (localStorage.getItem('admin_autenticado') === 'true') {
-        sessionStorage.setItem('admin_autenticado', 'true');
-        sessionStorage.setItem('admin_nome', localStorage.getItem('admin_nome') || 'Administrador');
-      } else {
-        window.location.href = 'admin-login.html';
-      }
-    }
-
-    function logoutAdmin() {
-      sessionStorage.removeItem('admin_autenticado');
-      sessionStorage.removeItem('admin_nome');
-      localStorage.removeItem('admin_autenticado');
-      localStorage.removeItem('admin_nome');
-      localStorage.removeItem('admin_manter_conectado');
-      window.location.href = 'admin-login.html';
-    }
-
     // Carregamento de Dados da API
     async function carregarTudo() {
       await Promise.all([
@@ -752,7 +671,7 @@
 
       if (filtradas.length === 0) {
         container.innerHTML = `
-          <div style="text-align: center; color: #7A6A5E; padding: 2.5rem 1.5rem; background: #FFF; border: 1.5px dashed #D8CAB9; border-radius: 14px;">
+          <div class="studio-state text-center pad-lg">
             <span style="font-size: 2rem; display: block; margin-bottom: 0.5rem;">📷</span>
             <strong style="color: #2D1D14; font-size: 0.95rem; display: block; margin-bottom: 0.35rem;">Nenhuma galeria encontrada</strong>
             <span style="font-size: 0.82rem; display: block; margin-bottom: 1rem;">Cadastre uma nova galeria para começar o atendimento do cliente.</span>
@@ -782,18 +701,18 @@
         }
 
         return `
-          <div class="item-row-card" style="background: #FFF; border: 1px solid #E5D9CC; box-shadow: 0 2px 6px rgba(45,29,20,0.04); padding: 0.9rem 1.15rem; border-radius: 12px; margin-bottom: 0.75rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;">
-            <div style="display: flex; align-items: center; gap: 1rem; min-width: 260px;">
-              <img src="${capa}" alt="${nomeCli}" onerror="this.src='assets/logo/logo.png'" style="width: 58px; height: 58px; object-fit: cover; border-radius: 10px; border: 1px solid #D8CAB9; flex-shrink: 0;">
+          <div class="item-row-card gallery-list-row wrap gap-md">
+            <div class="gallery-list-summary flex align-center gap-md">
+              <img src="${escapeHtml(capa)}" alt="${escapeHtml(nomeCli)}" onerror="this.src='assets/logo/logo.png'" class="gallery-list-thumb">
               <div>
-                <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
-                  <strong style="color: #2D1D14; font-size: 1rem;">${nomeCli}</strong>
+                <div class="flex align-center gap-sm wrap">
+                  <strong style="color: #2D1D14; font-size: 1rem;">${escapeHtml(nomeCli)}</strong>
                   <span style="background: ${statusBg}; color: ${statusColor}; border-radius: 9999px; padding: 2px 10px; font-size: 0.72rem; font-weight: 700;">
-                    ${status}
+                    ${escapeHtml(status)}
                   </span>
                 </div>
                 <div style="font-size: 0.8rem; color: #7A6A5E; margin-top: 2px;">
-                  <span>📸 ${tipo}</span>
+                  <span>📸 ${escapeHtml(tipo)}</span>
                   <span style="margin: 0 4px;">·</span>
                   <span>🖼️ ${totalFotos} foto(s)</span>
                   ${g.link_drive ? '<span style="margin: 0 4px;">·</span><span style="color:#2E7D32; font-weight:600;">✓ Drive vinculado</span>' : ''}
@@ -801,7 +720,7 @@
               </div>
             </div>
 
-            <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+            <div class="flex align-center gap-sm wrap">
               <a href="galeria-config.html?id=${g.id}&projeto_id=${g.projeto_id || g.id}" class="card-action-pill" style="background: #5C4638; color: #FFF; text-decoration: none; padding: 0.45rem 0.85rem; border-radius: 8px; font-size: 0.78rem; font-weight: 700; display: inline-flex; align-items: center; gap: 4px;">
                 ⚙️ Configurar
               </a>
@@ -811,7 +730,7 @@
               <a href="entrega.html?id=${g.id}" target="_blank" class="card-action-pill" style="background: linear-gradient(135deg, #1E3A2F 0%, #152720 100%); color: #FFF; border: 1px solid #2D5A47; text-decoration: none; padding: 0.45rem 0.85rem; border-radius: 8px; font-size: 0.78rem; font-weight: 700; display: inline-flex; align-items: center; gap: 4px;">
                 🎁 Entrega Drive
               </a>
-              <button type="button" onclick="excluirGaleriaAdmin(${g.id}, '${(nomeCli).replace(/'/g, "\\'")}')" class="btn-delete-item" style="padding: 0.45rem 0.75rem; border-radius: 8px;" title="Excluir galeria">
+              <button type="button" onclick="excluirGaleriaAdmin(${htmlArgs(g.id, nomeCli)})" class="btn-delete-item" style="padding: 0.45rem 0.75rem; border-radius: 8px;" title="Excluir galeria">
                 🗑️
               </button>
             </div>
@@ -853,7 +772,7 @@
         if (countEl) countEl.textContent = `${fotos.length} fotógrafo(s)`;
 
         if (!fotos || fotos.length === 0) {
-          container.innerHTML = '<div style="text-align: center; color: #999; padding: 1.5rem; background: #FFF; border-radius: 8px;">Nenhum fotógrafo cadastrado no momento.</div>';
+          container.innerHTML = '<div class="studio-state text-center pad-lg">Nenhum fotógrafo cadastrado no momento.</div>';
           return;
         }
 
@@ -864,14 +783,14 @@
                 ${(f.nome ? f.nome.substring(0, 2) : 'CF').toUpperCase()}
               </div>
               <div>
-                <strong style="color: #2D1D14; font-size: 0.92rem; display: block;">${f.nome}</strong>
-                <span style="color: #6B5546; font-size: 0.78rem;">✉️ ${f.email}</span>
+                <strong style="color: #2D1D14; font-size: 0.92rem; display: block;">${escapeHtml(f.nome)}</strong>
+                <span style="color: #6B5546; font-size: 0.78rem;">✉️ ${escapeHtml(f.email)}</span>
                 ${f.ultimo_login ? `<span style="color: #888; font-size: 0.7rem; margin-left: 0.5rem;">• Último acesso: ${f.ultimo_login.substring(0, 16).replace('T', ' ')}</span>` : '<span style="color: #999; font-size: 0.7rem; margin-left: 0.5rem;">• Aguardando primeiro login</span>'}
               </div>
             </div>
             <div style="display: flex; gap: 0.6rem; align-items: center;">
               <span style="background: #E8F5E9; color: #2E7D32; font-size: 0.72rem; font-weight: 700; padding: 0.25rem 0.65rem; border-radius: 9999px;">Ativo</span>
-              <button type="button" class="btn-delete-item" onclick="deletarFotografoAdmin(${f.id}, '${f.nome.replace(/'/g, "\\'")}')" title="Excluir acesso deste fotógrafo">
+              <button type="button" class="btn-delete-item" onclick="deletarFotografoAdmin(${htmlArgs(f.id, f.nome)})" title="Excluir acesso deste fotógrafo">
                 Excluir Login 🗑️
               </button>
             </div>
@@ -972,19 +891,19 @@
         if (countErrosEl) countErrosEl.textContent = erros.length;
 
         if (!erros || erros.length === 0) {
-          containerErros.innerHTML = '<div style="text-align: center; color: #2E7D32; padding: 1.5rem; font-weight: 600;">✓ Nenhum erro registrado no sistema. Tudo operando com 100% de estabilidade!</div>';
+          containerErros.innerHTML = '<div style="text-align: center; color: #2E7D32; padding: 1.5rem; font-weight: 600;">✓ Nenhum erro registrado no sistema. </div>';
         } else {
           containerErros.innerHTML = erros.map(e => `
             <div style="border-bottom: 1px solid #F0E6D8; padding: 0.6rem 0; font-size: 0.82rem;">
               <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; flex-wrap: wrap; gap: 4px;">
                 <span style="font-weight: 700; color: ${e.origem === 'backend' ? '#C62828' : '#D84315'}; background: #FFF3E0; padding: 2px 8px; border-radius: 4px;">
-                  [${(e.origem || 'SISTEMA').toUpperCase()}]
+                  [${escapeHtml((e.origem || 'SISTEMA').toUpperCase())}]
                 </span>
-                <span style="color: #8C7A6B; font-size: 0.75rem;">${e.criado_em || ''} · IP: ${e.ip || '-'}</span>
+                <span style="color: #8C7A6B; font-size: 0.75rem;">${escapeHtml(e.criado_em || '')} · IP: ${escapeHtml(e.ip || '-')}</span>
               </div>
-              <div style="font-weight: 600; color: #2D1D14; margin-bottom: 2px;">${e.mensagem}</div>
-              ${e.rota ? `<div style="color: #9E744B; font-size: 0.75rem;">Rota: <code>${e.rota}</code></div>` : ''}
-              ${e.detalhe ? `<details style="margin-top: 4px; font-size: 0.72rem; color: #777;"><summary style="cursor: pointer; color: #9E744B;">Ver detalhes técnicos</summary><pre style="background: #FAF5EE; padding: 6px; border-radius: 4px; white-space: pre-wrap; margin-top: 4px;">${e.detalhe}</pre></details>` : ''}
+              <div style="font-weight: 600; color: #2D1D14; margin-bottom: 2px;">${escapeHtml(e.mensagem)}</div>
+              ${e.rota ? `<div style="color: #9E744B; font-size: 0.75rem;">Rota: <code>${escapeHtml(e.rota)}</code></div>` : ''}
+              ${e.detalhe ? `<details style="margin-top: 4px; font-size: 0.72rem; color: #777;"><summary style="cursor: pointer; color: #9E744B;">Ver detalhes técnicos</summary><pre style="background: #FAF5EE; padding: 6px; border-radius: 4px; white-space: pre-wrap; margin-top: 4px;">${escapeHtml(e.detalhe)}</pre></details>` : ''}
             </div>
           `).join('');
         }
@@ -1002,7 +921,7 @@
         if (countAuditEl) countAuditEl.textContent = audits.length;
 
         if (!audits || audits.length === 0) {
-          containerAudit.innerHTML = '<div style="text-align: center; color: #999; padding: 1.5rem;">Nenhuma ação de auditoria registrada até o momento.</div>';
+          containerAudit.innerHTML = '<div class="studio-state text-center pad-lg">Nenhuma ação de auditoria registrada até o momento.</div>';
         } else {
           containerAudit.innerHTML = audits.map(a => {
             const isOk = a.status === 200;
@@ -1010,12 +929,12 @@
               <div style="border-bottom: 1px solid #F0E6D8; padding: 0.5rem 0; font-size: 0.8rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
                 <div>
                   <span style="font-weight: 700; color: ${isOk ? '#2E7D32' : '#C62828'}; background: ${isOk ? '#E8F5E9' : '#FFEBEE'}; padding: 2px 6px; border-radius: 4px; margin-right: 6px;">
-                    ${a.acao || 'AÇÃO'}
+                    ${escapeHtml(a.acao || 'AÇÃO')}
                   </span>
-                  <span style="color: #2D1D14;">${a.detalhe || a.rota || ''}</span>
+                  <span style="color: #2D1D14;">${escapeHtml(a.detalhe || a.rota || '')}</span>
                 </div>
                 <div style="color: #8C7A6B; font-size: 0.75rem;">
-                  IP: ${a.ip || '-'} · ${a.criado_em || ''}
+                  IP: ${escapeHtml(a.ip || '-')} · ${escapeHtml(a.criado_em || '')}
                 </div>
               </div>
             `;
@@ -1130,7 +1049,7 @@
         count.textContent = `${categorias.length} cadastrada(s)`;
 
         if (categorias.length === 0) {
-          lista.innerHTML = '<div style="text-align:center; color:#888; padding:1.5rem; background:#FAF5EE; border-radius:8px;">Nenhuma categoria cadastrada ainda. Use o campo acima para adicionar a primeira.</div>';
+          lista.innerHTML = '<div class="studio-state text-center pad-lg">Nenhuma categoria cadastrada ainda. Use o campo acima para adicionar a primeira.</div>';
           select.innerHTML = '<option value="">Cadastre uma categoria primeiro...</option>';
           return;
         }
@@ -1138,14 +1057,14 @@
         lista.innerHTML = categorias.map(c => `
           <div class="item-row-card">
             <div>
-              <strong style="color: #2D1D14; font-size: 0.92rem;">${c.nome}</strong>
+              <strong style="color: #2D1D14; font-size: 0.92rem;">${escapeHtml(c.nome)}</strong>
             </div>
-            <button type="button" class="btn-delete-item" onclick="excluirCategoria(${c.id}, '${c.nome}')">Excluir 🗑️</button>
+            <button type="button" class="btn-delete-item" onclick="excluirCategoria(${htmlArgs(c.id, c.nome)})">Excluir 🗑️</button>
           </div>
         `).join('');
 
         select.innerHTML = '<option value="">Selecione uma categoria...</option>' + 
-          categorias.map(c => `<option value="${c.nome}">${c.nome}</option>`).join('');
+          categorias.map(c => `<option value="${escapeHtml(c.nome)}">${escapeHtml(c.nome)}</option>`).join('');
 
       } catch (err) {
         console.error('Erro ao carregar categorias:', err);
@@ -1538,23 +1457,23 @@
         count.textContent = `${fotos.length} publicada(s)`;
 
         if (fotos.length === 0) {
-          lista.innerHTML = '<div style="text-align:center; color:#888; padding:1.5rem; background:#FAF5EE; border-radius:8px;">Nenhuma foto publicada ainda no carrossel. Use o formulário acima para adicionar fotos do seu computador.</div>';
+          lista.innerHTML = '<div class="studio-state text-center pad-lg">Nenhuma foto publicada ainda no carrossel. Use o formulário acima para adicionar fotos do seu computador.</div>';
           return;
         }
 
         lista.innerHTML = fotos.map(f => `
-          <div class="item-row-card" style="display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.75rem 1rem; background: #FFF; border: 1px solid #E8DDD0; border-radius: 10px; margin-bottom: 0.6rem;">
-            <div style="display: flex; align-items: center; gap: 0.85rem; min-width: 0;">
-              <img src="${f.arquivo}" alt="${f.titulo}" style="width: 52px; height: 52px; border-radius: 8px; object-fit: cover; border: 1px solid #D8CAB9; flex-shrink: 0;">
-              <div style="min-width: 0;">
-                <strong style="display: block; font-size: 0.88rem; color: #2D1D14; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${f.titulo}</strong>
-                <span class="preview-pill-tag" style="margin: 0; font-size: 0.68rem;">${f.categoria_nome}</span>
+          <div class="item-row-card white-surface wrap gap-sm">
+            <div class="flex align-center gap-md shrinkable">
+              <img src="${escapeHtml(f.arquivo)}" alt="${escapeHtml(f.titulo)}" style="width: 52px; height: 52px; border-radius: 8px; object-fit: cover; border: 1px solid #D8CAB9; flex-shrink: 0;">
+              <div class="shrinkable">
+                <strong style="display: block; font-size: 0.88rem; color: #2D1D14; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(f.titulo)}</strong>
+                <span class="preview-pill-tag" style="margin: 0; font-size: 0.68rem;">${escapeHtml(f.categoria_nome)}</span>
               </div>
             </div>
             <div style="display: flex; gap: 0.4rem; align-items: center; flex-shrink: 0;">
               <label style="cursor: pointer; background: #FAF5EE; border: 1px solid #D8CAB9; color: #6B5546; padding: 0.4rem 0.75rem; border-radius: 6px; font-size: 0.75rem; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; transition: all 0.2s;" title="Escolha outra imagem do computador para substituir esta foto">
                 🔄 Mudar Foto
-                <input type="file" accept="image/*" style="display: none;" onchange="trocarFotoSite(${f.id}, this)">
+                <input type="file" accept="image/*" class="initially-hidden" onchange="trocarFotoSite(${f.id}, this)">
               </label>
               <button type="button" class="btn-delete-item" onclick="excluirFoto(${f.id})" style="padding: 0.4rem 0.75rem; font-size: 0.75rem;">Remover 🗑️</button>
             </div>
@@ -1702,17 +1621,17 @@
         lista.innerHTML = pacotes.map(p => `
           <div class="item-row-card" style="flex-direction: column; align-items: stretch; padding: 1rem; background: #FFF; border: 1px solid #E8DDD0; border-radius: 12px; gap: 0.75rem;">
             <div style="position: relative; height: 160px; overflow: hidden; border-radius: 8px; background: #FAF5EE;">
-              <img src="${p.imagem || 'assets/logo/logo.png'}" alt="${p.titulo}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.src='assets/logo/logo.png'">
+              <img src="${escapeHtml(p.imagem || 'assets/logo/logo.png')}" alt="${escapeHtml(p.titulo)}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.src='assets/logo/logo.png'">
               <span class="preview-pill-tag" style="position: absolute; top: 8px; right: 8px; margin: 0; background: rgba(53,35,25,0.85); color: #FFF; border: none; font-weight: 700;">
-                ${p.valor || 'Sob consulta'}
+                ${escapeHtml(p.valor || 'Sob consulta')}
               </span>
             </div>
             <div>
-              <strong style="color: #2D1D14; font-size: 1rem; display: block; margin-bottom: 4px;">${p.titulo}</strong>
-              <p style="font-size: 0.82rem; color: #6B5E55; margin: 0; line-height: 1.4;">${p.descricao || 'Sem descrição cadastrada.'}</p>
+              <strong style="color: #2D1D14; font-size: 1rem; display: block; margin-bottom: 4px;">${escapeHtml(p.titulo)}</strong>
+              <p style="font-size: 0.82rem; color: #6B5E55; margin: 0; line-height: 1.4;">${escapeHtml(p.descricao || 'Sem descrição cadastrada.')}</p>
             </div>
             <div style="display: flex; justify-content: flex-end; margin-top: auto; padding-top: 0.5rem; border-top: 1px solid #FAF5EE;">
-              <button type="button" class="btn-delete-item" onclick="excluirPacoteAdmin(${p.id}, '${p.titulo.replace(/'/g, "\\'")}')" style="padding: 0.4rem 0.85rem; font-size: 0.75rem;">
+              <button type="button" class="btn-delete-item" onclick="excluirPacoteAdmin(${htmlArgs(p.id, p.titulo)})" style="padding: 0.4rem 0.85rem; font-size: 0.75rem;">
                 Excluir Pacote 🗑️
               </button>
             </div>
@@ -1806,7 +1725,7 @@
         count.textContent = `${contatos.length} mensagem(ns)`;
 
         if (contatos.length === 0) {
-          lista.innerHTML = '<div style="text-align:center; color:#888; padding:1.5rem; background:#FAF5EE; border-radius:8px;">Nenhuma mensagem de contato recebida ainda.</div>';
+          lista.innerHTML = '<div class="studio-state text-center pad-lg">Nenhuma mensagem de contato recebida ainda.</div>';
           return;
         }
 
@@ -1816,14 +1735,14 @@
           
           return `
             <div class="item-row-card" style="align-items: flex-start; justify-content: space-between; gap: 1rem; padding: 0.85rem 1rem; margin-bottom: 0.6rem;">
-              <div style="flex: 1; min-width: 0;">
-                <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
-                  <strong style="color: #2D1D14; font-size: 0.92rem;">${c.nome}</strong>
-                  ${c.telefone ? `<span style="color:#8C5F35; font-size:0.75rem; font-weight:600;">(${c.telefone})</span>` : ''}
-                  ${c.email ? `<span style="color:#6B5E55; font-size:0.75rem;">• ${c.email}</span>` : ''}
+              <div class="flex-grow shrinkable">
+                <div class="flex align-center gap-sm wrap">
+                  <strong style="color: #2D1D14; font-size: 0.92rem;">${escapeHtml(c.nome)}</strong>
+                  ${c.telefone ? `<span style="color:#8C5F35; font-size:0.75rem; font-weight:600;">(${escapeHtml(c.telefone)})</span>` : ''}
+                  ${c.email ? `<span style="color:#6B5E55; font-size:0.75rem;">• ${escapeHtml(c.email)}</span>` : ''}
                 </div>
-                <p style="font-size:0.83rem; color:#4A3B32; margin-top:5px; line-height: 1.45;">${c.mensagem}</p>
-                <span style="font-size:0.7rem; color:#888; display: block; margin-top: 4px;">📅 ${c.data_envio || ''}</span>
+                <p style="font-size:0.83rem; color:#4A3B32; margin-top:5px; line-height: 1.45;">${escapeHtml(c.mensagem)}</p>
+                <span style="font-size:0.7rem; color:#888; display: block; margin-top: 4px;">📅 ${escapeHtml(c.data_envio || '')}</span>
               </div>
               <div style="display: flex; gap: 0.4rem; align-items: center; flex-shrink: 0;">
                 ${waUrl ? `
@@ -1860,8 +1779,9 @@
       }
     }
 
-    document.addEventListener('DOMContentLoaded', () => {
-      carregarTudo();
+    document.addEventListener('DOMContentLoaded', async () => {
+      const { user } = await window.studioSession;
+      if (user?.tipo === 'admin') carregarTudo();
       const badge = document.getElementById('badgeTotalStatus');
       if (badge) badge.textContent = 'Banco de Dados SQLite Conectado';
     });

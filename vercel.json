@@ -1,13 +1,22 @@
 {
-  "version": 2,
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "python3 build_pages.py --vercel",
+  "outputDirectory": "dist",
+  "functions": {
+    "api/index.py": {
+      "includeFiles": "{server,db,supabase_client}.py",
+      "excludeFiles": "{assets,dist,uploads,tests}/**"
+    }
+  },
   "rewrites": [
     {
-      "source": "/api/(.*)",
-      "destination": "/api/index.py"
+      "source": "/api/:path*",
+      "destination": "/api/index?_studio_route=/api/:path*"
     },
     {
-      "source": "/uploads/(.*)",
-      "destination": "/api/index.py"
+      "source": "/uploads/:path*",
+      "destination": "/api/index?_studio_route=/uploads/:path*"
     },
     {
       "source": "/portal/(.*)/album/(.*)",

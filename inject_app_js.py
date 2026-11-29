@@ -1,22 +1,20 @@
-import os
-import glob
+import re
+from pathlib import Path
 
-base_dir = r"C:\Users\gokai\.gemini\antigravity-ide\scratch\casa da foto"
-html_files = glob.glob(os.path.join(base_dir, "*.html"))
+ROOT = Path(__file__).resolve().parent
 
-for file_path in html_files:
-    with open(file_path, "r", encoding="utf-8") as f:
-        content = f.read()
 
-    if "app.js" not in content:
-        if "</body>" in content:
-            new_content = content.replace("</body>", "  <script src=\"app.js\"></script>\n</body>")
-            with open(file_path, "w", encoding="utf-8") as f:
-                f.write(new_content)
-            print(f"Added app.js to: {os.path.basename(file_path)}")
-        else:
-            print(f"No </body> in: {os.path.basename(file_path)}")
-    else:
-        print(f"app.js already present in: {os.path.basename(file_path)}")
+def inject_app_script():
+    for path in sorted(ROOT.glob("*.html")):
+        html = path.read_text(encoding="utf-8")
+        if path.name.startswith(("galeria-", "portal")) and path.name != "galeria-config.html":
+            continue
+        if re.search(r'<script\b[^>]*\bsrc=["\x27]/?app\.js(?=[?"\x27])', html):
+            continue
+        updated = html.replace("</body>", '  <script src="/app.js"></script>\n</body>', 1)
+        if updated != html:
+            path.write_text(updated, encoding="utf-8")
 
-print("Done updating HTML files with app.js!")
+
+if __name__ == "__main__":
+    inject_app_script()

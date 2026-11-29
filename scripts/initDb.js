@@ -21,7 +21,6 @@ async function initializeDatabase() {
 
     await connection.query(schemaSql);
     console.log('✅ Banco de dados `casadafoto_db` e tabelas criados com sucesso!');
-    console.log('✅ Dados de teste inseridos: Cliente token "a1b2c3d4e5f67890abcdef1234567890".');
   } catch (error) {
     console.error('❌ Erro ao inicializar banco de dados:', error.message);
   } finally {

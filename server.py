@@ -13,11 +13,13 @@ import secrets
 import sqlite3
 import base64
 import uuid
-import mimetypes
-from datetime import datetime
+import tempfile
+import hmac
+from contextlib import closing
+from datetime import datetime, time as clock_time, timedelta, timezone
 from collections import defaultdict
 from functools import wraps
-from bottle import Bottle, request, response, static_file, run, abort, HTTPError, BaseRequest
+from bottle import Bottle, request, response, static_file, run, abort, HTTPResponse, BaseRequest
 BaseRequest.MEMFILE_MAX = 50 * 1024 * 1024  # 50 MB (permite uploads de fotos e logos em alta resolução)
 
 # Carrega variáveis de ambiente (.env se existir, caso contrário usa padrões)
@@ -27,8 +29,12 @@ try:
 except ImportError:
     pass
 
-from db import get_connection, init_db, verificar_senha, hash_senha, get_site_textos, update_site_textos, is_serverless_env
-from supabase_client import upload_para_supabase_storage, is_supabase_configured
+from db import (get_connection, init_db, verificar_senha, hash_senha, get_site_textos,
+                update_site_textos, is_serverless_env, lock_galeria)
+from supabase_client import (PRIVATE_MARKER, SupabaseError, arquivo_supabase_existe,
+                             assinar_upload_supabase, is_supabase_configured,
+                             remover_arquivo_supabase, resolver_arquivo_supabase,
+                             resolver_arquivos_supabase, upload_para_supabase_storage)
 
 # ── Inicializa banco de dados ─────────────────────────────────────────────────
 try:
@@ -38,53 +44,43 @@ except Exception as e:
 
 app = Bottle()
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-if is_serverless_env():
-    UPLOAD_DIR = '/tmp/uploads'
-else:
-    UPLOAD_DIR = os.path.join(BASE_DIR, 'uploads')
-
+UPLOAD_DIR = os.environ.get('UPLOAD_DIR') or os.path.join(BASE_DIR, 'uploads')
 try:
     os.makedirs(UPLOAD_DIR, exist_ok=True)
-except Exception:
-    pass
+except OSError:
+    UPLOAD_DIR = tempfile.mkdtemp(prefix='casa-uploads-')
 
-def salvar_imagem_upload(file_bytes: bytes, filename: str) -> str:
-    """
-    Salva uma imagem enviada. Se o Supabase Storage estiver configurado, envia diretamente
-    para a CDN pública do Supabase Storage.
-    Se estiver em ambiente serverless (Vercel) e o Supabase Storage não estiver configurado ou falhar,
-    converte e armazena como Data URI (base64) para garantir que a foto carregue 100% sem erro 404.
-    Localmente salva em uploads/.
-    """
+def salvar_imagem_upload(file_bytes: bytes, filename: str, private=False) -> str:
     if is_supabase_configured():
-        url_supabase = upload_para_supabase_storage(file_bytes, filename)
-        if url_supabase:
-            return url_supabase
+        return upload_para_supabase_storage(file_bytes, filename, private=private)
+    if is_serverless_env():
+        halt_json('Configure o Storage para receber uploads neste ambiente.', 503)
+    with open(os.path.join(UPLOAD_DIR, filename), 'wb') as f:
+        f.write(file_bytes)
+    return f'/uploads/{filename}'
 
-    # Salva no disco local (/tmp no serverless ou pasta uploads/ local)
-    caminho_local = None
-    try:
-        os.makedirs(UPLOAD_DIR, exist_ok=True)
-        caminho_local = os.path.join(UPLOAD_DIR, filename)
-        with open(caminho_local, 'wb') as f:
-            f.write(file_bytes)
-    except Exception as e:
-        print(f"[Upload] Erro ao salvar arquivo local: {e}")
 
-    # Em ambiente Serverless (Vercel) ou arquivos leves, armazena Data URI para imunidade total contra 404
-    if is_serverless_env() or len(file_bytes) <= 3 * 1024 * 1024:
-        mime, _ = mimetypes.guess_type(filename)
-        b64 = base64.b64encode(file_bytes).decode('utf-8')
-        return f"data:{mime or 'image/jpeg'};base64,{b64}"
-
-    return f"uploads/{filename}"
+def resolve_assets(rows, *keys):
+    values = [row.get(key) for row in rows for key in keys]
+    signed = resolver_arquivos_supabase(values)
+    for row in rows:
+        for key in keys:
+            value = row.get(key)
+            if isinstance(value, str) and value.startswith(PRIVATE_MARKER):
+                row[key] = signed.get(value, '')
+    return rows
 
 # ── Configurações de Segurança ────────────────────────────────────────────────
-SECRET_KEY        = os.environ.get('SECRET_KEY', secrets.token_hex(32))
+SECRET_KEY = os.environ.get('SECRET_KEY') or (
+    '' if is_serverless_env() else secrets.token_hex(32)
+)
 DEBUG             = os.environ.get('DEBUG', 'false').lower() == 'true'
 RATE_LIMIT_GERAL  = int(os.environ.get('RATE_LIMIT_PER_MIN', 120))
 RATE_LIMIT_AUTH   = int(os.environ.get('RATE_LIMIT_AUTH_PER_MIN', 15))
-ALLOWED_ORIGINS   = os.environ.get('ALLOWED_ORIGINS', 'http://localhost:8082,http://127.0.0.1:8082').split(',')
+ALLOWED_ORIGINS = {origin.strip() for origin in os.environ.get('ALLOWED_ORIGINS', '').split(',') if origin.strip()}
+SESSION_COOKIE = 'casa_session'
+SESSION_DURATION = 8 * 60 * 60
+STUDIO_TIMEZONE = timezone(timedelta(hours=-4))
 
 # ── Rate Limiting: armazenamento in-memory por IP ─────────────────────────────
 _rate_store = defaultdict(list)          # IP -> [timestamps]
@@ -116,10 +112,11 @@ def check_rate_limit(ip: str, limit_per_min: int = RATE_LIMIT_GERAL) -> bool:
         return True
     now = time.time()
     # Remove timestamps mais velhos que 60s
-    _rate_store[ip] = [t for t in _rate_store[ip] if now - t < 60]
-    if len(_rate_store[ip]) >= limit_per_min:
+    key = (ip, request.route.rule, request.method)
+    _rate_store[key] = [t for t in _rate_store[key] if now - t < 60]
+    if len(_rate_store[key]) >= limit_per_min:
         return False
-    _rate_store[ip].append(now)
+    _rate_store[key].append(now)
     return True
 
 def rate_limit(limit: int = RATE_LIMIT_GERAL):
@@ -153,13 +150,15 @@ class CustomJSONEncoder(json.JSONEncoder):
         return super().default(obj)
 
 def json_response(data, status: int = 200):
+    if isinstance(data, dict):
+        data.setdefault('ok', 200 <= status < 300 and data.get('success', True))
     response.content_type = 'application/json; charset=utf-8'
     response.status = status
     return json.dumps(data, ensure_ascii=False, cls=CustomJSONEncoder)
 
 def get_body() -> dict:
     try:
-        if request.json:
+        if isinstance(request.json, dict):
             return request.json
     except Exception:
         pass
@@ -167,7 +166,8 @@ def get_body() -> dict:
         if hasattr(request, 'body') and request.body:
             raw = request.body.read()
             if raw:
-                return json.loads(raw.decode('utf-8'))
+                parsed = json.loads(raw.decode('utf-8'))
+                return parsed if isinstance(parsed, dict) else {}
     except Exception:
         pass
     return {}
@@ -246,8 +246,9 @@ def set_security_headers():
         "script-src 'self' 'unsafe-inline'; "
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
         "font-src 'self' https://fonts.gstatic.com; "
-        "img-src 'self' data: blob:; "
-        "connect-src 'self'; "
+        "img-src 'self' data: blob: https:; "
+        "connect-src 'self' https://*.supabase.co "
+        f"{os.environ.get('SUPABASE_URL', '').rstrip('/')}; "
         "frame-ancestors 'none';"
     )
     # Referrer Policy
@@ -260,254 +261,393 @@ def set_security_headers():
 
 @app.hook('before_request')
 def before_request_hook():
-    # Valida CORS para requisições de origens externas
-    origin = request.environ.get('HTTP_ORIGIN', '')
-    if origin and origin not in ALLOWED_ORIGINS:
-        response.headers['Access-Control-Allow-Origin'] = ''
-    elif origin:
-        response.headers['Access-Control-Allow-Origin'] = origin
-        response.headers['Access-Control-Allow-Methods'] = 'GET, POST, PUT, DELETE, OPTIONS'
-        response.headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization'
-        response.headers['Access-Control-Allow-Credentials'] = 'true'
-    # Preflight OPTIONS
+    path = request.path
+    if not path.startswith('/api/'):
+        return
+    origin = request.headers.get('Origin')
+    response.headers['Vary'] = 'Origin'
+    if origin:
+        if origin != request.urlparts.scheme + '://' + request.urlparts.netloc and origin not in ALLOWED_ORIGINS:
+            if request.method not in ('GET', 'HEAD'):
+                halt_json('Origem não permitida.', 403)
+        else:
+            set_cors_headers(origin)
     if request.method == 'OPTIONS':
-        response.status = 204
-        return ''
+        raise HTTPResponse(status=204, headers=dict(response.headers))
 
-# ── Validação básica de Content-Type nas APIs ─────────────────────────────────
+    if path.startswith('/api/auth/') or path == '/api/log/error':
+        return
+    if request.method == 'POST' and path in ('/api/contato', '/api/site/contato'):
+        return
+    if request.method in ('GET', 'HEAD') and path in PUBLIC_READS:
+        return
 
-def require_json():
-    ct = request.content_type or ''
-    if request.method in ('POST', 'PUT') and 'application/json' not in ct:
-        abort(415, 'Content-Type deve ser application/json')
+    user = session_user()
+    if not user:
+        halt_json('Entre para acessar este recurso.', 401)
+    if user['tipo'] == 'admin':
+        return
+    if user['tipo'] == 'fotografo' and not path.startswith('/api/admin/'):
+        with closing(get_connection()) as conn:
+            if conn.execute("SELECT id FROM usuarios WHERE id=? AND tipo='fotografo' AND ativo=1", (user['id'],)).fetchone():
+                return
+        halt_json('Sessão expirada. Entre novamente.', 401)
+    if user['tipo'] in ('cliente', 'galeria'):
+        match = re.fullmatch(r'/api/galeria/(\d+)(/fotos)?|/api/entrega/(\d+)(?:/fotos/\d+/download)?', path)
+        if match and request.method in ('GET', 'HEAD'):
+            require_gallery(int(match[1] or match[3]))
+            return
+        match = re.fullmatch(r'/api/galeria/(\d+)/(?:fotos/\d+/(?:status|toggle)|enviar-selecao)', path)
+        if match and request.method in ('POST', 'PUT'):
+            require_gallery(int(match[1]))
+            return
+        if re.fullmatch(r'/api/portal/[^/]+(?:/album/\d+(?:/select)?)?', path):
+            return
+    halt_json('Acesso negado.', 403)
 
-# ==============================================================================
-# 1. ROTAS DE AUTENTICAÇÃO (API) - com bcrypt, rate limiting e audit log
-# ==============================================================================
+
+PUBLIC_READS = {'/api/site/' + name for name in (
+    'categorias', 'fotos', 'logo-info', 'logo', 'login-foto', 'marca-dagua', 'pacotes', 'textos'
+)}
+PUBLIC_READS.add('/api/categorias')
+
+
+def set_cors_headers(origin):
+    response.headers['Access-Control-Allow-Origin'] = origin
+    response.headers['Access-Control-Allow-Methods'] = 'GET, POST, PUT, DELETE, OPTIONS'
+    response.headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization'
+    response.headers['Access-Control-Allow-Credentials'] = 'true'
+
+
+def halt_json(message, status):
+    body = json_response({'error': message}, status)
+    raise HTTPResponse(body, status=status, headers=dict(response.headers))
+
+
+def session_user():
+    if not SECRET_KEY:
+        return None
+    raw = request.get_cookie(SESSION_COOKIE, '')
+    if isinstance(raw, str) and re.fullmatch(r'[a-zA-Z0-9_=-]+\.[a-f0-9]{64}', raw):
+        payload, signature = raw.split('.', 1)
+        if hmac.compare_digest(signature, session_signature(payload)):
+            value = json.loads(base64.urlsafe_b64decode(payload))
+            if value['exp'] > time.time():
+                return value['user']
+    return None
+
+
+def session_signature(payload):
+    return hmac.new(SECRET_KEY.encode(), payload.encode(), hashlib.sha256).hexdigest()
+
+
+def cookie_options():
+    return {'path': '/', 'httponly': True, 'samesite': 'Lax',
+            'secure': bool(os.getenv('VERCEL')) or request.urlparts.scheme == 'https'}
+
+
+def start_session(user, galerias=None, remember=False):
+    if not SECRET_KEY:
+        return json_response({'error': 'Autenticação indisponível.'}, 503)
+    value = {'user': user, 'exp': int(time.time()) + SESSION_DURATION}
+    payload = base64.urlsafe_b64encode(json.dumps(value).encode()).decode()
+    options = cookie_options()
+    if remember:
+        options['max_age'] = SESSION_DURATION
+    response.set_cookie(SESSION_COOKIE, f'{payload}.{session_signature(payload)}', **options)
+    public = {key: value for key, value in user.items() if key != 'codigo_hash'}
+    return json_response({'success': True, 'user': public, 'galerias': galerias or []})
+
+
+def gallery_scope(conn, user):
+    columns = ('g.id, g.nome, g.categoria, g.prazo_selecao, g.horario_prazo, '
+               'g.status_galeria, g.selecao_bloqueada')
+    if user['tipo'] == 'galeria':
+        row = conn.execute(f'SELECT {columns}, g.senha_galeria FROM galerias g WHERE g.id = ?', (user['galeria_id'],)).fetchone()
+        if not row or code_digest(row['senha_galeria'] or '') != user['codigo_hash']:
+            return []
+        return [{key: row[key] for key in row.keys() if key != 'senha_galeria'}]
+    if user['tipo'] != 'cliente':
+        return []
+    return [dict(row) for row in conn.execute(f'''
+        SELECT DISTINCT {columns}
+        FROM galerias g JOIN destinatarios d ON d.galeria_id = g.id
+        JOIN usuarios u ON u.id = ? AND u.tipo = 'cliente' AND u.ativo = 1
+        WHERE d.cliente_id = u.id OR (d.cliente_id IS NULL AND
+              (LOWER(d.email) = LOWER(u.email) OR LOWER(d.email) = LOWER(u.login)))
+        ORDER BY g.id DESC
+    ''', (user['id'],)).fetchall()]
+
+
+def require_gallery(galeria_id):
+    user = session_user()
+    if user and user['tipo'] in ('admin', 'fotografo'):
+        return
+    if user:
+        conn = get_connection()
+        try:
+            if any(row['id'] == galeria_id for row in gallery_scope(conn, user)):
+                return
+        finally:
+            conn.close()
+    halt_json('Galeria não encontrada.', 404)
+
+
+def code_digest(code):
+    return hashlib.sha256(code.encode()).hexdigest()
+
+
+@app.post('/api/auth/logout')
+def api_logout():
+    response.delete_cookie(SESSION_COOKIE, **cookie_options())
+    return json_response({'success': True})
+
+
+@app.get('/api/auth/session')
+@app.get('/api/auth/galerias')
+def api_auth_session():
+    user = session_user()
+    if not user:
+        return missing_session()
+    galerias = []
+    if user['tipo'] != 'admin':
+        conn = get_connection()
+        try:
+            if user['tipo'] != 'galeria':
+                row = conn.execute('SELECT nome FROM usuarios WHERE id = ? AND tipo = ? AND ativo = 1', (user['id'], user['tipo'])).fetchone()
+                if not row:
+                    return missing_session()
+                user['nome'] = row['nome']
+            galerias = gallery_scope(conn, user)
+            if user['tipo'] == 'galeria' and not galerias:
+                return missing_session()
+        finally:
+            conn.close()
+    public = {key: value for key, value in user.items() if key != 'codigo_hash'}
+    return json_response({'success': True, 'user': public, 'galerias': galerias})
+
+
+def missing_session():
+    if request.path.endswith('/session'):
+        return json_response({'user': None, 'galerias': []})
+    return json_response({'error': 'Sessão expirada. Entre novamente.'}, 401)
 
 @app.post('/api/auth/login-admin')
 @rate_limit(RATE_LIMIT_AUTH)
 def api_login_admin():
-    ip = get_client_ip()
     data = get_body()
-    login_input = sanitize_str(data.get('login', ''), 100)
-    senha_input = data.get('senha', '')
+    login = sanitize_str(data.get('login'), 150)
+    senha = data.get('senha')
+    if not login or not isinstance(senha, str) or not 0 < len(senha) <= 200:
+        return json_response({'error': 'Login e senha são obrigatórios.'}, 400)
 
-    if not login_input or not senha_input:
-        return json_response({'success': False, 'error': 'Login e senha são obrigatórios.'}, 400)
-    if len(senha_input) > 200:
-        return json_response({'success': False, 'error': 'Dados inválidos.'}, 400)
+    admin_user = os.getenv('ADMIN_USER', '')
+    admin_hash = os.getenv('ADMIN_PASS_HASH', '')
+    admin_pass = os.getenv('ADMIN_PASS', '')
+    if not admin_user or not (admin_hash or admin_pass):
+        return json_response({'error': 'Acesso administrativo indisponível.'}, 503)
+    senha_ok = verificar_senha(senha, admin_hash) if admin_hash else hmac.compare_digest(senha.encode(), admin_pass.encode())
+    if senha_ok and hmac.compare_digest(login.encode(), admin_user.encode()):
+        audit(get_client_ip(), request.path, 'POST', None, 'LOGIN_ADMIN_OK')
+        return start_session({'id': None, 'nome': admin_user, 'login': admin_user, 'tipo': 'admin'},
+                             remember=data.get('manter') is True)
+    return invalid_login()
 
-    conn = get_connection()
-    cur = conn.cursor()
-    cur.execute("""
-    SELECT * FROM usuarios
-    WHERE tipo = 'admin' AND (login = ? OR email = ?) AND ativo = 1
-    """, (login_input, login_input))
-    user = cur.fetchone()
-    conn.close()
 
-    if user and verificar_senha(senha_input, user['senha_hash']):
-        try:
-            conn_u = get_connection()
-            conn_u.execute("UPDATE usuarios SET ultimo_login=?, tentativas_login=0 WHERE id=?",
-                           (datetime.now().isoformat(), user['id']))
-            conn_u.commit()
-            conn_u.close()
-        except Exception:
-            pass
-        audit(ip, '/api/auth/login-admin', 'POST', user['id'], 'LOGIN_ADMIN_OK', login_input, 200)
-        return json_response({'success': True, 'user': {
-            'id': user['id'], 'nome': user['nome'],
-            'login': user['login'], 'tipo': 'admin'
-        }})
-
-    audit(ip, '/api/auth/login-admin', 'POST', None, 'LOGIN_ADMIN_FAIL', login_input, 401)
-    # Delay anti-timing attack
+def invalid_login():
+    audit(get_client_ip(), request.path, 'POST', None, 'LOGIN_FAIL', status=401)
     time.sleep(0.3)
-    return json_response({'success': False, 'error': 'Login ou senha incorretos.'}, 401)
+    return json_response({'error': 'Login ou senha incorretos.'}, 401)
+
+
+def normalized_phone(value):
+    return re.sub(r'[^0-9]', '', value) if isinstance(value, str) else ''
+
 
 @app.post('/api/auth/login-fotografo')
-@rate_limit(RATE_LIMIT_AUTH)
-def api_login_fotografo():
-    ip = get_client_ip()
-    data = get_body()
-    email_input = sanitize_str(data.get('email', ''), 150)
-    senha_input = data.get('senha', '')
-
-    if not email_input or not senha_input:
-        return json_response({'success': False, 'error': 'E-mail e senha são obrigatórios.'}, 400)
-
-    conn = get_connection()
-    cur = conn.cursor()
-    cur.execute("""
-    SELECT * FROM usuarios
-    WHERE tipo IN ('fotografo', 'admin') AND (email = ? OR login = ?) AND ativo = 1
-    """, (email_input, email_input))
-    user = cur.fetchone()
-    conn.close()
-
-    if user and verificar_senha(senha_input, user['senha_hash']):
-        try:
-            conn_u = get_connection()
-            conn_u.execute("UPDATE usuarios SET ultimo_login=?, tentativas_login=0 WHERE id=?",
-                           (datetime.now().isoformat(), user['id']))
-            conn_u.commit()
-            conn_u.close()
-        except Exception:
-            pass
-        audit(ip, '/api/auth/login-fotografo', 'POST', user['id'], 'LOGIN_FOTO_OK', email_input, 200)
-        return json_response({'success': True, 'user': {
-            'id': user['id'], 'nome': user['nome'],
-            'email': user['email'], 'tipo': user['tipo']
-        }})
-
-    audit(ip, '/api/auth/login-fotografo', 'POST', None, 'LOGIN_FOTO_FAIL', email_input, 401)
-    time.sleep(0.3)
-    return json_response({'success': False, 'error': 'E-mail ou senha incorretos.'}, 401)
-
 @app.post('/api/auth/login-cliente')
 @rate_limit(RATE_LIMIT_AUTH)
-def api_login_cliente():
-    ip = get_client_ip()
+def api_login_user():
     data = get_body()
-    login_input = sanitize_str(data.get('login', ''), 150).strip().lower()
-    senha_input = str(data.get('senha', '')).strip()
+    login = sanitize_str(data.get('login') or data.get('email'), 150).lower()
+    senha = data.get('senha')
+    if not login or not isinstance(senha, str) or not 0 < len(senha.encode()) <= 72:
+        return json_response({'error': 'Login e senha são obrigatórios.'}, 400)
 
-    if not login_input or not senha_input:
-        return json_response({'success': False, 'error': 'Login e senha são obrigatórios.'}, 400)
-
+    tipo = 'cliente' if request.path.endswith('-cliente') else 'fotografo'
+    telefone = normalized_phone(login) if re.fullmatch(r'[0-9()+ .-]+', login) else ''
     conn = get_connection()
     try:
-        cur = conn.cursor()
-        cur.execute("""
-        SELECT * FROM usuarios
-        WHERE tipo = 'cliente' AND (LOWER(login) = ? OR LOWER(email) = ?) AND ativo = 1
-        """, (login_input, login_input))
-        user = cur.fetchone()
-
-        cur.execute("SELECT * FROM destinatarios WHERE LOWER(email) = ? LIMIT 1", (login_input,))
-        dest = cur.fetchone()
-
-        # Se não existe em usuarios mas está cadastrado como destinatário na galeria
-        if not user and dest:
-            nova_hash = hash_senha(senha_input)
-            cur.execute("""
-            INSERT INTO usuarios (tipo, nome, email, login, senha_hash, avatar, ativo)
-            VALUES ('cliente', ?, ?, ?, ?, 'CL', 1)
-            """, (dest['nome'], dest['email'], dest['email'], nova_hash))
+        users = conn.execute("""
+            SELECT id, nome, login, email, tipo, senha_hash FROM usuarios
+            WHERE ativo = 1 AND tipo = ? AND (
+                LOWER(login) = ? OR LOWER(email) = ? OR (telefone = ? AND telefone <> '')
+            )
+        """, (tipo, login, login, telefone)).fetchall()
+        if len(users) == 1 and verificar_senha(senha, users[0]['senha_hash']):
+            user = dict(users[0])
+            user.pop('senha_hash')
+            galerias = gallery_scope(conn, user)
+            if tipo == 'cliente':
+                user['galeria_id'] = galerias[0]['id'] if galerias else None
+                conn.execute("""
+                    UPDATE destinatarios SET ultimo_acesso = ?,
+                        total_acessos = COALESCE(total_acessos, 0) + 1
+                    WHERE cliente_id = ? OR (cliente_id IS NULL AND (LOWER(email) = ? OR LOWER(email) = ?))
+                """, (datetime.now(STUDIO_TIMEZONE).isoformat(), user['id'], (user.get('email') or '').lower(), (user.get('login') or '').lower()))
+            conn.execute('UPDATE usuarios SET ultimo_login = ?, tentativas_login = 0 WHERE id = ?',
+                         (datetime.now(STUDIO_TIMEZONE).isoformat(), user['id']))
             conn.commit()
-            cur.execute("SELECT * FROM usuarios WHERE LOWER(email) = ?", (login_input,))
-            user = cur.fetchone()
+            audit(get_client_ip(), request.path, 'POST', user['id'], 'LOGIN_OK')
+            return start_session(user, galerias, remember=data.get('manter') is True)
+    finally:
+        conn.close()
+    return invalid_login()
 
-        if user:
-            senha_valida = verificar_senha(senha_input, user['senha_hash'])
-            # Se a senha não bateu mas é o padrão de convite 123456 enviado pelo fotógrafo, atualiza a hash
-            if not senha_valida and (senha_input == '123456' or (dest and dest['status_convite'] in ('Convite preparado', 'Convite enviado'))):
-                cur.execute("UPDATE usuarios SET senha_hash = ? WHERE id = ?", (hash_senha(senha_input), user['id']))
-                conn.commit()
-                senha_valida = True
 
-            if senha_valida:
-                agora_iso = datetime.now().isoformat()
-                cur.execute("UPDATE usuarios SET ultimo_login=?, tentativas_login=0 WHERE id=?", (agora_iso, user['id']))
-                gal_id = dest['galeria_id'] if dest and 'galeria_id' in dest.keys() else 1
-                
-                # Atualiza último acesso e contagem no destinatário
-                if dest:
-                    agora_dest = datetime.now().strftime("%d out. - %H:%M")
-                    cur.execute("""
-                    UPDATE destinatarios 
-                    SET ultimo_acesso = ?, total_acessos = COALESCE(total_acessos, 0) + 1,
-                        status_convite = 'Convite acessado'
-                    WHERE id = ?
-                    """, (agora_dest, dest['id']))
-                    try:
-                        cur.execute("""
-                        INSERT INTO atividades (galeria_id, data_hora, autor_tipo, titulo, descricao, dispositivo, tipo_badge)
-                        VALUES (?, ?, 'Cliente', 'Primeiro acesso à galeria', ?, 'Computador', 'Cliente')
-                        """, (gal_id, agora_dest, f"Galeria acessada por {dest['nome']} ({dest['email']})."))
-                    except Exception:
-                        pass
+@app.post('/api/auth/acesso')
+@rate_limit(RATE_LIMIT_AUTH)
+def api_login_gallery():
+    data = get_body()
+    codigo = sanitize_str(data.get('codigo'), 100)
+    galeria_id = data.get('galeria_id')
+    if not codigo:
+        return json_response({'error': 'Informe o código da galeria.'}, 400)
+    if codigo == 'casadafoto2026':
+        return invalid_login()
+    conn = get_connection()
+    try:
+        sql = 'SELECT id, nome FROM galerias WHERE senha_galeria = ?'
+        params = [codigo]
+        if galeria_id not in (None, ''):
+            if not str(galeria_id).isdigit() or len(str(galeria_id)) > 18:
+                return json_response({'error': 'Galeria inválida.'}, 400)
+            sql += ' AND id = ?'
+            params.append(int(galeria_id))
+        rows = conn.execute(sql + ' LIMIT 2', params).fetchall()
+        if len(rows) == 1:
+            user = {'id': None, 'tipo': 'galeria', 'nome': rows[0]['nome'],
+                    'galeria_id': rows[0]['id'], 'codigo_hash': code_digest(codigo)}
+            galerias = gallery_scope(conn, user)
+            return start_session(user, galerias)
+    finally:
+        conn.close()
+    return invalid_login()
 
-                conn.commit()
-                audit(ip, '/api/auth/login-cliente', 'POST', user['id'], 'LOGIN_CLI_OK', login_input, 200)
-                return json_response({'success': True, 'user': {
-                    'id': user['id'], 'nome': user['nome'],
-                    'login': user['login'], 'tipo': user['tipo'],
-                    'galeria_id': gal_id
-                }})
 
-        audit(ip, '/api/auth/login-cliente', 'POST', None, 'LOGIN_CLI_FAIL', login_input, 401)
-        time.sleep(0.3)
-        return json_response({'success': False, 'error': 'Login ou senha inválidos. Verifique os dados enviados pelo fotógrafo.'}, 401)
+CLIENT_FIELDS = 'id, nome, email, login, telefone, ativo'
+
+
+@app.get('/api/clientes')
+@rate_limit()
+def api_get_clientes():
+    conn = get_connection()
+    try:
+        rows = conn.execute(f"SELECT {CLIENT_FIELDS} FROM usuarios WHERE tipo = 'cliente' ORDER BY nome, id").fetchall()
+        return json_response({'clientes': [dict(row) for row in rows]})
     finally:
         conn.close()
 
-# ==============================================================================
-# 2. ROTAS DE PROJETOS (KANBAN)
-# ==============================================================================
 
-def semear_projetos_iniciais(conn, forcar=False):
-    """Semeia projetos e galerias de demonstração com links de entrega e mensagens personalizadas."""
+@app.post('/api/clientes')
+@app.put('/api/clientes/<cliente_id:int>')
+@rate_limit()
+def api_save_cliente(cliente_id=None):
+    conn = get_connection()
     try:
-        from db import assegurar_schema_postgres
-        assegurar_schema_postgres(conn)
-    except Exception:
-        pass
-
-    try:
-        cur = conn.cursor()
-        cur.execute("SELECT COUNT(*) FROM projetos")
-        count = cur.fetchone()[0]
-        if count > 0 and not forcar:
-            return
-
-        projetos_demo = [
-            ('Camila & Pedro', 'Ensaio Gestante', 'Gestante', 'novos', 1, 'sem prazo', 'assets/logo/logo.png', 'https://drive.google.com/drive/folders/pastaCamilaPedro?usp=sharing'),
-            ('Família Silva', 'Ensaio Família', 'Família', 'andamento', 2, '15 nov', 'assets/logo/logo.png', 'https://drive.google.com/drive/folders/pastaFamiliaSilva?usp=sharing'),
-            ('Nicoly', '15 anos', 'Retrato', 'revisao', 1, '22 nov', 'assets/logo/logo.png', 'https://drive.google.com/drive/folders/pastaNicoly15Anos?usp=sharing'),
-            ('Helena (Primeiro Aninho)', 'Ensaio Bebê', 'Bebê', 'entrega', 1, '30 nov', 'assets/logo/logo.png', 'https://drive.google.com/drive/folders/pastaHelenaBebe?usp=sharing'),
-            ('Mariana & João', 'Bodas de Prata', 'Família', 'finalizados', 1, 'Concluído', 'assets/logo/logo.png', 'https://drive.google.com/drive/folders/pastaMarianaJoao?usp=sharing')
-        ]
-        
-        msg_template = "Olá {nome}! ✨📸 É com imensa alegria que entregamos as fotos oficiais do seu {ensaio}! Preparamos cada detalhe com todo carinho da Casa da Foto Studio para eternizar os seus melhores momentos. Acesse sua página exclusiva para baixar todos os arquivos em alta resolução diretamente pelo Google Drive."
-
-        for nome, tipo, tag, st, sessoes, prazo, avatar, drive_link in projetos_demo:
-            cur.execute("SELECT id FROM projetos WHERE nome_cliente = ?", (nome,))
-            proj_existente = cur.fetchone()
-            if not proj_existente:
-                cur.execute("""
-                INSERT INTO projetos (nome_cliente, tipo_ensaio, categoria_tag, status, sessoes, prazo, avatar_img)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """, (nome, tipo, tag, st, sessoes, prazo, avatar))
-                proj_id = cur.lastrowid
-            else:
-                proj_id = proj_existente['id']
-
-            msg_personalizada = msg_template.format(nome=nome, ensaio=tipo)
-            
-            # Verifica se já existe galeria associada
-            cur.execute("SELECT id FROM galerias WHERE projeto_id = ? OR nome = ?", (proj_id, f"Galeria - {nome}"))
-            gal_existente = cur.fetchone()
-            if not gal_existente:
-                cur.execute("""
-                INSERT INTO galerias (projeto_id, nome, categoria, data_trabalho, prazo_selecao, limite_pacote, valor_foto_extra, foto_capa, link_drive, mensagem_acesso, status_galeria)
-                VALUES (?, ?, ?, '15/10/2026', '30/10/2026', 15, 25.00, 'assets/logo/logo.png', ?, ?, ?)
-                """, (proj_id, f"Galeria - {nome}", tipo, drive_link, msg_personalizada, 'Seleção aprovada' if st in ('entrega', 'finalizados') else 'Aguardando seleção'))
-                gal_id = cur.lastrowid
-            else:
-                gal_id = gal_existente['id']
-                cur.execute("UPDATE galerias SET link_drive = ?, mensagem_acesso = ?, projeto_id = ? WHERE id = ?", (drive_link, msg_personalizada, proj_id, gal_id))
-
+        data = get_body()
+        existing = get_cliente(conn, cliente_id) if cliente_id is not None else None
+        if cliente_id is not None and not existing:
+            return json_response({'error': 'Cliente não encontrado.'}, 404)
+        cliente = save_cliente(conn, data, existing)
         conn.commit()
-    except Exception as e:
-        print(f"[Seed Projetos] Erro ao semear projetos padrão: {e}")
-        try:
-            conn.rollback()
-        except Exception:
-            pass
-        raise e
+        return json_response({'success': True, 'id': cliente['id'], 'cliente': cliente}, 200 if existing else 201)
+    finally:
+        conn.close()
+
+
+@app.delete('/api/clientes/<cliente_id:int>')
+@rate_limit()
+def api_delete_cliente(cliente_id):
+    conn = get_connection()
+    try:
+        cliente = get_cliente(conn, cliente_id)
+        if not cliente:
+            return json_response({'error': 'Cliente não encontrado.'}, 404)
+        conn.execute("""
+            DELETE FROM destinatarios WHERE cliente_id = ? OR
+                (cliente_id IS NULL AND (LOWER(email) = ? OR LOWER(email) = ?))
+        """, (cliente_id, (cliente['email'] or '').lower(), (cliente['login'] or '').lower()))
+        conn.execute("DELETE FROM usuarios WHERE id = ? AND tipo = 'cliente'", (cliente_id,))
+        conn.commit()
+        return json_response({'success': True, 'deleted': cliente_id})
+    finally:
+        conn.close()
+
+
+def get_cliente(conn, cliente_id):
+    if not str(cliente_id).isdigit() or len(str(cliente_id)) > 18:
+        return None
+    return conn.execute(f"SELECT {CLIENT_FIELDS} FROM usuarios WHERE id = ? AND tipo = 'cliente'",
+                        (int(cliente_id),)).fetchone()
+
+
+def save_cliente(conn, data, existing=None):
+    fields = dict(existing) if existing else {}
+    fields.update({key: data[key] for key in ('nome', 'email', 'login', 'telefone') if key in data})
+    nome = sanitize_str(fields.get('nome'), 120)
+    email = sanitize_str(fields.get('email'), 150).lower()
+    login = sanitize_str(fields.get('login'), 150).lower() or email
+    telefone = normalized_phone(fields.get('telefone'))
+    senha = data.get('senha', '')
+    if not nome or not email or not is_valid_email(email) or len(telefone) > 18:
+        halt_json('Informe o nome e um e-mail válido.', 400)
+    if (senha or not existing) and (
+        not isinstance(senha, str) or len(senha) < 8 or len(senha.encode()) > 72
+    ):
+        halt_json('A senha deve ter pelo menos 8 caracteres e até 72 bytes.', 400)
+    existing_id = existing['id'] if existing else 0
+    conflict = conn.execute("""
+        SELECT id FROM usuarios WHERE id <> ? AND (
+            LOWER(email) IN (?, ?) OR LOWER(login) IN (?, ?) OR (telefone <> '' AND telefone = ?)
+        )
+    """, (existing_id, email, login, email, login, telefone)).fetchone()
+    if conflict:
+        halt_json('E-mail, login ou telefone já cadastrado.', 409)
+    if existing:
+        conn.execute('UPDATE usuarios SET nome=?, email=?, login=?, telefone=? WHERE id=?',
+                     (nome, email, login, telefone, existing_id))
+        conn.execute("""
+            UPDATE destinatarios SET nome=?, email=? WHERE cliente_id=? OR
+                (cliente_id IS NULL AND (LOWER(email)=? OR LOWER(email)=?))
+        """, (nome, email, existing_id, (existing['email'] or '').lower(), (existing['login'] or '').lower()))
+        if senha:
+            conn.execute('UPDATE usuarios SET senha_hash=? WHERE id=?', (hash_senha(senha), existing_id))
+        cliente_id = existing_id
+    else:
+        cliente_id = conn.execute("""
+            INSERT INTO usuarios (tipo, nome, email, login, telefone, senha_hash, avatar, ativo)
+            VALUES ('cliente', ?, ?, ?, ?, ?, 'CL', 1)
+        """, (nome, email, login, telefone, hash_senha(senha))).lastrowid
+    return {'id': cliente_id, 'nome': nome, 'email': email, 'login': login, 'telefone': telefone, 'ativo': 1}
+
+
+def link_cliente(conn, galeria_id, cliente, permissao='Pode selecionar fotos'):
+    row = conn.execute("""
+        SELECT id FROM destinatarios WHERE galeria_id=? AND
+              (cliente_id=? OR (cliente_id IS NULL AND LOWER(email)=?)) ORDER BY id LIMIT 1
+    """, (galeria_id, cliente['id'], cliente['email'].lower())).fetchone()
+    if row:
+        conn.execute('UPDATE destinatarios SET cliente_id=?, permissao=? WHERE id=?',
+                     (cliente['id'], permissao, row['id']))
+        return row['id']
+    return conn.execute("""
+        INSERT INTO destinatarios (galeria_id, cliente_id, nome, email, permissao, principal,
+                                   status_convite, data_convite, ultimo_acesso, total_acessos)
+        VALUES (?, ?, ?, ?, ?, 0, 'Convite preparado', ?, 'Aguardando acesso', 0)
+    """, (galeria_id, cliente['id'], cliente['nome'], cliente['email'], permissao,
+          datetime.now(STUDIO_TIMEZONE).isoformat())).lastrowid
+
 
 @app.get('/api/projetos')
 @rate_limit()
@@ -517,130 +657,93 @@ def api_get_projetos():
         try:
             cur = conn.cursor()
             cur.execute("""
-            SELECT p.*, COALESCE(g.id, p.id) as galeria_id,
+            SELECT p.*, g.id as galeria_id,
                    COALESCE(g.status_galeria, 'Aguardando seleção') as status_galeria,
                    COALESCE(g.selecao_bloqueada, 0) as selecao_bloqueada,
                    COALESCE(g.link_drive, '') as link_drive,
                    COALESCE(g.mensagem_acesso, '') as mensagem_acesso,
                    COALESCE(g.foto_capa, p.avatar_img, 'assets/logo/logo.png') as foto_capa,
-                   (SELECT COUNT(*) FROM fotos f WHERE f.galeria_id = COALESCE(g.id, p.id)) as total_fotos
+                   (SELECT COUNT(*) FROM fotos f WHERE f.galeria_id = g.id) as total_fotos
             FROM projetos p
             LEFT JOIN galerias g ON g.projeto_id = p.id
             ORDER BY p.id ASC
             """)
             rows = [dict(row) for row in cur.fetchall()]
-            return json_response(rows)
+            return json_response(resolve_assets(rows, 'foto_capa', 'avatar_img'))
         finally:
             conn.close()
     except Exception as e:
         import traceback
         tb = traceback.format_exc()
         print(f"[API_PROJETOS_EX] {e}\n{tb}")
-        return json_response({'error': str(e), 'traceback': tb, 'status': 500}, 500)
-
-@app.post('/api/projetos/restaurar-exemplos')
-@rate_limit()
-def api_restaurar_projetos_exemplos():
-    conn = get_connection()
-    try:
-        semear_projetos_iniciais(conn, forcar=True)
-        return json_response({'success': True, 'mensagem': '5 Galerias demonstrativas com links do Google Drive restauradas com sucesso!'})
-    except Exception as e:
-        import traceback
-        tb = traceback.format_exc()
-        print(f"[Restaurar Erro]: {e}\n{tb}")
-        return json_response({'error': f'Falha ao semear projetos: {str(e)}', 'traceback': tb}, 500)
-    finally:
-        conn.close()
-
-@app.post('/api/upload')
-@rate_limit(30)
-def api_upload():
-    """Recebe upload de imagem (Base64) e salva com segurança em uploads/"""
-    data = get_body()
-    img_data = data.get('image') or data.get('arquivo')
-    if not img_data:
-        return json_response({'error': 'Nenhuma imagem enviada'}, 400)
-    
-    try:
-        ext = '.jpg'
-        if ',' in img_data:
-            header, img_base64 = img_data.split(',', 1)
-            if 'image/png' in header:
-                ext = '.png'
-            elif 'image/webp' in header:
-                ext = '.webp'
-            elif 'image/jpeg' in header or 'image/jpg' in header:
-                ext = '.jpg'
-        else:
-            img_base64 = img_data
-
-        file_bytes = base64.b64decode(img_base64)
-        if len(file_bytes) > 15 * 1024 * 1024:
-            return json_response({'error': 'Arquivo excede 15MB'}, 400)
-
-        filename = f"capa_{uuid.uuid4().hex[:12]}{ext}"
-        rel_url = salvar_imagem_upload(file_bytes, filename)
-        return json_response({'success': True, 'url': rel_url, 'filename': filename})
-    except Exception as e:
-        return json_response({'error': f'Falha ao processar upload: {str(e)}'}, 500)
+        return json_response({'error': 'Falha ao consultar projetos.'}, 500)
 
 @app.route('/uploads/<filepath:path>')
 def server_uploads(filepath):
-    if os.path.exists(os.path.join(UPLOAD_DIR, filepath)):
-        return static_file(filepath, root=UPLOAD_DIR)
-    if os.path.exists(os.path.join(BASE_DIR, 'uploads', filepath)):
-        return static_file(filepath, root=os.path.join(BASE_DIR, 'uploads'))
-    logo_path = os.path.join(BASE_DIR, 'assets', 'logo', 'logo.png')
-    if os.path.exists(logo_path):
-        return static_file('logo.png', root=os.path.join(BASE_DIR, 'assets', 'logo'))
-    abort(404, 'Arquivo não encontrado')
+    if os.path.basename(filepath) != filepath or '\\' in filepath:
+        abort(404)
+    galeria = re.match(r'^gal_(\d+)_', filepath)
+    if galeria:
+        require_gallery(int(galeria[1]))
+    return static_file(filepath, root=UPLOAD_DIR, headers={'Cache-Control': 'private, no-store'} if galeria else None)
 
 @app.post('/api/projetos')
 @rate_limit()
 def api_create_projeto():
-    data = get_body()
-    nome_cliente  = sanitize_str(data.get('nome_cliente', ''), 100)
-    tipo_ensaio   = sanitize_str(data.get('tipo_ensaio', 'Ensaio Família'), 100)
-    categoria_tag = sanitize_str(data.get('categoria_tag', 'Família'), 50)
-    status        = sanitize_str(data.get('status', 'novos'), 20)
-    prazo         = sanitize_str(data.get('prazo', 'sem prazo'), 50)
-    
-    # Suporte a definição de foto como capa da galeria
-    foto_capa = data.get('foto_capa') or data.get('avatar_img') or 'assets/logo/logo.png'
-    foto_capa = sanitize_str(str(foto_capa), 500)
-    avatar_img = foto_capa
+    return create_gallery(get_body(), from_project=True)
 
-    if not nome_cliente:
-        return json_response({'error': 'Nome do cliente é obrigatório'}, 400)
+
+def create_gallery(data, from_project=False):
+    nome_cliente = sanitize_str(data.get('nome_cliente'), 120)
+    nome = sanitize_str(data.get('nome'), 150)
+    categoria = sanitize_str(data.get('tipo_ensaio') or data.get('categoria'), 100) or 'Ensaio Fotográfico'
+    foto_capa = sanitize_str(data.get('foto_capa') or data.get('avatar_img'), 500) or 'assets/logo/logo.png'
+    status = data.get('status', 'novos')
     if not is_valid_status_projeto(status):
         status = 'novos'
+    try:
+        limite = int(data.get('limite_pacote', 10))
+        valor = decimal.Decimal(str(data.get('valor_foto_extra', 25)))
+        sessoes = int(data.get('sessoes', 1))
+        projeto_id = int(data['projeto_id']) if data.get('projeto_id') and not from_project else None
+        if not 1 <= limite <= 10000 or not valor.is_finite() or not 0 <= valor <= 100000 or not 1 <= sessoes <= 50:
+            raise ValueError
+    except (ValueError, TypeError, OverflowError, decimal.InvalidOperation):
+        return json_response({'error': 'Limite, valor ou número de sessões inválido.'}, 400)
 
-    sessoes = min(max(int(data.get('sessoes', 1)), 1), 50)
+    with closing(get_connection()) as conn:
+        cliente = get_cliente(conn, data['cliente_id']) if data.get('cliente_id') else None
+        if data.get('cliente_id') and not cliente:
+            return json_response({'error': 'Cliente não encontrado.'}, 404)
+        if cliente:
+            nome_cliente = cliente['nome']
+        if projeto_id:
+            projeto = conn.execute('SELECT nome_cliente FROM projetos WHERE id=?', (projeto_id,)).fetchone()
+            if not projeto:
+                return json_response({'error': 'Projeto não encontrado.'}, 404)
+            nome_cliente = nome_cliente or projeto['nome_cliente']
+        nome_cliente = nome_cliente or (nome.removeprefix('Galeria - ').strip() if not from_project else '')
+        if not nome_cliente:
+            return json_response({'error': 'Informe o nome ou selecione um cliente.'}, 400)
+        nome = nome or f'Galeria - {nome_cliente} ({categoria})'
+        if not projeto_id:
+            projeto_id = conn.execute("""
+                INSERT INTO projetos (nome_cliente, tipo_ensaio, categoria_tag, status, sessoes, prazo, avatar_img)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, (nome_cliente, categoria, sanitize_str(data.get('categoria_tag'), 50) or categoria,
+                  status, sessoes, sanitize_str(data.get('prazo'), 50) or 'sem prazo', foto_capa)).lastrowid
+        galeria_id = conn.execute("""
+            INSERT INTO galerias (projeto_id, nome, categoria, foto_capa, limite_pacote, valor_foto_extra,
+                                  prazo_selecao, senha_galeria)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, (projeto_id, nome, categoria, foto_capa, limite, float(valor), '', secrets.token_urlsafe(18))).lastrowid
+        if cliente:
+            link_cliente(conn, galeria_id, cliente)
+        conn.commit()
+        return json_response({'success': True, 'id': projeto_id if from_project else galeria_id,
+                              'projeto_id': projeto_id, 'galeria_id': galeria_id,
+                              'foto_capa': foto_capa, 'limite_pacote': limite}, 201)
 
-    limite_pacote = int(data.get('limite_pacote', 10))
-    if limite_pacote <= 0:
-        limite_pacote = 10
-    valor_foto_extra = float(data.get('valor_foto_extra', 25.0))
-
-    conn = get_connection()
-    cur = conn.cursor()
-    cur.execute("""
-    INSERT INTO projetos (nome_cliente, tipo_ensaio, categoria_tag, status, sessoes, prazo, avatar_img)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-    """, (nome_cliente, tipo_ensaio, categoria_tag, status, sessoes, prazo, avatar_img))
-    novo_id = cur.lastrowid
-
-    # Cria automaticamente a galeria vinculada com a foto de capa e limites definidos
-    cur.execute("""
-    INSERT INTO galerias (projeto_id, nome, categoria, foto_capa, limite_pacote, valor_foto_extra)
-    VALUES (?, ?, ?, ?, ?, ?)
-    """, (novo_id, f"Galeria - {nome_cliente}", tipo_ensaio, foto_capa, limite_pacote, valor_foto_extra))
-    galeria_id = cur.lastrowid
-
-    conn.commit()
-    conn.close()
-    return json_response({'success': True, 'id': novo_id, 'projeto_id': novo_id, 'galeria_id': galeria_id, 'foto_capa': foto_capa, 'limite_pacote': limite_pacote})
 
 @app.get('/api/galerias')
 @rate_limit()
@@ -660,69 +763,33 @@ def api_get_galerias():
         ORDER BY g.id DESC
         """)
         rows = [dict(r) for r in cur.fetchall()]
-        return json_response(rows)
+        return json_response(resolve_assets(rows, 'foto_capa', 'capa_exibicao'))
     finally:
         conn.close()
 
 @app.post('/api/galerias')
 @rate_limit()
 def api_create_galeria():
-    data = get_body()
-    nome = sanitize_str(data.get('nome', 'Nova Galeria'), 150)
-    categoria = sanitize_str(data.get('categoria', 'Galeria demonstrativa'), 100)
-    projeto_id = data.get('projeto_id')
-    foto_capa = sanitize_str(data.get('foto_capa', 'assets/logo/logo.png'), 500)
-    limite_pacote = int(data.get('limite_pacote', 10))
-    valor_foto_extra = float(data.get('valor_foto_extra', 25.0))
-    
-    conn = get_connection()
-    cur = conn.cursor()
-    
-    # Se não foi fornecido projeto_id, cria o projeto correspondente para aparecer no Kanban
-    if not projeto_id:
-        nome_cliente = nome.replace('Galeria - ', '').strip() or 'Novo Cliente'
-        cur.execute("""
-        INSERT INTO projetos (nome_cliente, tipo_ensaio, categoria_tag, status, sessoes, prazo, avatar_img)
-        VALUES (?, ?, ?, 'novos', 1, 'sem prazo', ?)
-        """, (nome_cliente, categoria, categoria.split(' ')[-1] if ' ' in categoria else categoria, foto_capa))
-        projeto_id = cur.lastrowid
+    return create_gallery(get_body())
 
-    cur.execute("""
-    INSERT INTO galerias (projeto_id, nome, categoria, foto_capa, limite_pacote, valor_foto_extra, status_galeria)
-    VALUES (?, ?, ?, ?, ?, ?, 'Aguardando seleção')
-    """, (projeto_id, nome, categoria, foto_capa, limite_pacote, valor_foto_extra))
-    novo_id = cur.lastrowid
-    conn.commit()
-    conn.close()
-    return json_response({'success': True, 'id': novo_id, 'galeria_id': novo_id, 'projeto_id': projeto_id, 'foto_capa': foto_capa})
 
 @app.delete('/api/galerias/<galeria_id:int>')
 @rate_limit()
 def api_delete_galeria(galeria_id):
-    conn = get_connection()
-    try:
-        cur = conn.cursor()
-        cur.execute("SELECT projeto_id, nome FROM galerias WHERE id = ?", (galeria_id,))
-        row = cur.fetchone()
-        proj_id = row['projeto_id'] if row else None
-        gal_nome = row['nome'] if row else ''
-        
-        cur.execute("DELETE FROM fotos WHERE galeria_id = ?", (galeria_id,))
-        cur.execute("DELETE FROM destinatarios WHERE galeria_id = ?", (galeria_id,))
-        cur.execute("DELETE FROM atividades WHERE galeria_id = ?", (galeria_id,))
-        cur.execute("DELETE FROM galerias WHERE id = ?", (galeria_id,))
-        
-        if proj_id:
-            cur.execute("DELETE FROM projetos WHERE id = ?", (proj_id,))
-        elif gal_nome:
-            nome_cli = gal_nome.replace('Galeria - ', '').strip()
-            if nome_cli:
-                cur.execute("DELETE FROM projetos WHERE nome_cliente = ?", (nome_cli,))
-            
+    with closing(get_connection()) as conn:
+        galeria = conn.execute('SELECT projeto_id FROM galerias WHERE id=?', (galeria_id,)).fetchone()
+        if not galeria:
+            return json_response({'error': 'Galeria não encontrada.'}, 404)
+        conn.execute('DELETE FROM galerias WHERE id=?', (galeria_id,))
+        if galeria['projeto_id']:
+            conn.execute("""
+                DELETE FROM projetos WHERE id=? AND NOT EXISTS (
+                    SELECT 1 FROM galerias WHERE projeto_id=?
+                )
+            """, (galeria['projeto_id'], galeria['projeto_id']))
         conn.commit()
         return json_response({'success': True, 'deleted': galeria_id})
-    finally:
-        conn.close()
+
 
 @app.put('/api/projetos/<proj_id:int>')
 @rate_limit()
@@ -762,69 +829,36 @@ def api_limpar_todos_projetos():
 @app.delete('/api/projetos/<proj_id:int>')
 @rate_limit()
 def api_delete_projeto(proj_id):
-    conn = get_connection()
-    try:
-        cur = conn.cursor()
-        cur.execute("SELECT nome_cliente FROM projetos WHERE id = ?", (proj_id,))
-        p_row = cur.fetchone()
-        nome_cli = p_row['nome_cliente'] if p_row else ''
-
-        # Deleta fotos, destinatarios, atividades e galerias associadas pelo ID do projeto ou nome
-        if nome_cli:
-            cur.execute("SELECT id FROM galerias WHERE projeto_id = ? OR nome = ? OR nome = ?", 
-                        (proj_id, f"Galeria - {nome_cli}", nome_cli))
-        else:
-            cur.execute("SELECT id FROM galerias WHERE projeto_id = ?", (proj_id,))
-        gal_rows = cur.fetchall()
-        for g in gal_rows:
-            gid = g['id']
-            cur.execute("DELETE FROM fotos WHERE galeria_id = ?", (gid,))
-            cur.execute("DELETE FROM destinatarios WHERE galeria_id = ?", (gid,))
-            cur.execute("DELETE FROM atividades WHERE galeria_id = ?", (gid,))
-            cur.execute("DELETE FROM galerias WHERE id = ?", (gid,))
-
-        # Limpeza defensiva caso existam registros vinculados pelo mesmo ID numérico
-        cur.execute("DELETE FROM fotos WHERE galeria_id = ?", (proj_id,))
-        cur.execute("DELETE FROM destinatarios WHERE galeria_id = ?", (proj_id,))
-        cur.execute("DELETE FROM atividades WHERE galeria_id = ?", (proj_id,))
-        cur.execute("DELETE FROM galerias WHERE id = ?", (proj_id,))
-
-        cur.execute("DELETE FROM projetos WHERE id = ?", (proj_id,))
+    with closing(get_connection()) as conn:
+        if not conn.execute('SELECT id FROM projetos WHERE id=?', (proj_id,)).fetchone():
+            return json_response({'error': 'Projeto não encontrado.'}, 404)
+        conn.execute('DELETE FROM galerias WHERE projeto_id=?', (proj_id,))
+        conn.execute('DELETE FROM projetos WHERE id=?', (proj_id,))
         conn.commit()
         return json_response({'success': True, 'deleted': proj_id})
-    finally:
-        conn.close()
 
-# ==============================================================================
-# 3. ROTAS DE GALERIA E FOTOS
-# ==============================================================================
-
-def get_galeria_real_id(conn, galeria_id: int) -> int:
-    cur = conn.cursor()
-    cur.execute("SELECT id FROM galerias WHERE id = ? OR projeto_id = ? ORDER BY id ASC LIMIT 1", (galeria_id, galeria_id))
-    r = cur.fetchone()
-    return r['id'] if r else galeria_id
 
 @app.get('/api/galeria/<galeria_id:int>')
 @rate_limit()
 def api_get_galeria(galeria_id):
-    conn = get_connection()
-    galeria_id = get_galeria_real_id(conn, galeria_id)
-    cur = conn.cursor()
-    cur.execute("SELECT * FROM galerias WHERE id = ?", (galeria_id,))
-    row = cur.fetchone()
-    conn.close()
-    if not row:
-        return json_response({'error': 'Galeria não encontrada'}, 404)
-    return json_response(dict(row))
+    with closing(get_connection()) as conn:
+        row = conn.execute('SELECT * FROM galerias WHERE id=?', (galeria_id,)).fetchone()
+        if not row:
+            return json_response({'error': 'Galeria não encontrada.'}, 404)
+        galeria = dict(row)
+        galeria['prazo_expirado'] = prazo_expirado(galeria)
+        galeria['pode_selecionar'] = selection_permission(conn, galeria_id)
+        if session_user()['tipo'] in ('cliente', 'galeria'):
+            galeria.pop('senha_galeria', None)
+            galeria.pop('link_drive', None)
+        resolve_assets([galeria], 'foto_capa')
+        return json_response(galeria)
+
 
 @app.put('/api/galeria/<galeria_id:int>')
 @rate_limit()
 def api_update_galeria(galeria_id):
     data = get_body()
-    conn = get_connection()
-    galeria_id = get_galeria_real_id(conn, galeria_id)
-    conn.close()
     allowed_fields = [
         'nome', 'categoria', 'data_trabalho', 'exibicao', 'idioma', 'mensagem_acesso',
         'permitir_comentarios', 'permitir_compartilhar', 'prazo_selecao', 'horario_prazo',
@@ -836,29 +870,56 @@ def api_update_galeria(galeria_id):
         'foto_capa', 'estilo_capa', 'enquadramento', 'tema_visual', 'tipografia',
         'link_drive', 'status_galeria', 'selecao_bloqueada'
     ]
+    numbers = {'limite_pacote': (1, 10000), 'valor_foto_extra': (0, 100000), 'prazo_download_dias': (0, 3650)}
+    flags = {'permitir_comentarios', 'permitir_compartilhar', 'permitir_extras', 'confirmar_extras',
+             'marca_dagua', 'bloquear_clique', 'permitir_download', 'versao_redes', 'agrupar_zip',
+             'avisar_expirar', 'exibir_numero', 'mostrar_boas_vindas', 'selecao_bloqueada'}
     set_clauses, values = [], []
-    for f in allowed_fields:
-        if f in data:
-            set_clauses.append(f"{f} = ?")
-            v = data[f]
-            if isinstance(v, str):
-                max_len = 1000 if f == 'link_drive' else 500
-                v = sanitize_str(v, max_len)
-            values.append(v)
+    for field in allowed_fields:
+        if field not in data:
+            continue
+        value = data[field]
+        if field in flags:
+            if value not in (0, 1):
+                return json_response({'error': f'Valor inválido para {field}.'}, 400)
+            value = int(value)
+        elif field in numbers:
+            minimum, maximum = numbers[field]
+            try:
+                value = float(value) if field == 'valor_foto_extra' else int(value)
+                if not minimum <= value <= maximum:
+                    raise ValueError
+            except (TypeError, ValueError, OverflowError):
+                return json_response({'error': f'Valor inválido para {field}.'}, 400)
+        elif isinstance(value, str):
+            limit = {'link_drive': 1000, 'mensagem_acesso': 3000, 'senha_galeria': 100}.get(field, 500)
+            value = sanitize_str(value, limit)
+        if field == 'senha_galeria' and (not isinstance(value, str) or (value and len(value) < 8)):
+            return json_response({'error': 'Use pelo menos 8 caracteres para o código.'}, 400)
+        if field == 'prazo_selecao' and value and not parse_selection_date(value):
+            return json_response({'error': 'Data do prazo inválida.'}, 400)
+        if field == 'horario_prazo' and value and not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', str(value)):
+            return json_response({'error': 'Horário do prazo inválido.'}, 400)
+        if field == 'link_drive' and value and not str(value).startswith('https://'):
+            return json_response({'error': 'Informe um link HTTPS para a entrega.'}, 400)
+        set_clauses.append(f'{field} = ?')
+        values.append(value)
 
-    if set_clauses:
-        values.append(galeria_id)
-        conn = get_connection()
-        conn.execute(f"UPDATE galerias SET {', '.join(set_clauses)} WHERE id = ?", values)
-        agora = datetime.now().strftime("%d OUT %Y %H:%M")
-        conn.execute("""
-        INSERT INTO atividades (galeria_id, data_hora, autor_tipo, titulo, descricao, dispositivo, tipo_badge)
-        VALUES (?, ?, 'Fotógrafo', 'Preferências da galeria salvas', 'Configurações atualizadas.', 'Computador', 'Fotógrafo')
-        """, (galeria_id, agora))
-        conn.commit()
-        conn.close()
-
+    with closing(get_connection()) as conn:
+        lock_galeria(conn)
+        if not conn.execute('SELECT id FROM galerias WHERE id=?', (galeria_id,)).fetchone():
+            return json_response({'error': 'Galeria não encontrada.'}, 404)
+        if set_clauses:
+            conn.execute(f"UPDATE galerias SET {', '.join(set_clauses)} WHERE id = ?", [*values, galeria_id])
+            if data.keys() & {'permitir_download', 'quando_disponibilizar', 'status_galeria'}:
+                sync_download_release(conn, galeria_id)
+            conn.execute("""
+                INSERT INTO atividades (galeria_id, data_hora, autor_tipo, titulo, descricao, dispositivo, tipo_badge)
+                VALUES (?, ?, 'Fotógrafo', 'Preferências da galeria salvas', 'Configurações atualizadas.', 'Computador', 'Fotógrafo')
+            """, (galeria_id, datetime.now(STUDIO_TIMEZONE).isoformat()))
+            conn.commit()
     return json_response({'success': True, 'updated': len(set_clauses)})
+
 
 @app.put('/api/galeria/<galeria_id:int>/link-drive')
 @rate_limit()
@@ -867,10 +928,14 @@ def api_update_link_drive(galeria_id):
     data = get_body() or {}
     link = sanitize_str(data.get('link_drive', ''), 1000).strip()
     msg = sanitize_str(data.get('mensagem_acesso', ''), 3000).strip()
+    if link and not link.startswith('https://'):
+        return json_response({'error': 'Informe um link HTTPS para a entrega.'}, 400)
     conn = get_connection()
     try:
-        real_id = get_galeria_real_id(conn, galeria_id)
+        real_id = galeria_id
         cur = conn.cursor()
+        if not conn.execute('SELECT id FROM galerias WHERE id=?', (galeria_id,)).fetchone():
+            return json_response({'error': 'Galeria não encontrada.'}, 404)
         if msg:
             cur.execute("UPDATE galerias SET link_drive = ?, mensagem_acesso = ? WHERE id = ?", (link, msg, real_id))
         else:
@@ -894,7 +959,7 @@ def api_get_lista_entregas():
         cur = conn.cursor()
         cur.execute("""
         SELECT 
-            COALESCE(g.id, p.id) as galeria_id,
+            g.id as galeria_id,
             p.id as projeto_id,
             p.nome_cliente,
             p.tipo_ensaio,
@@ -902,9 +967,9 @@ def api_get_lista_entregas():
             COALESCE(g.status_galeria, 'Aguardando seleção') as status_galeria,
             COALESCE(g.link_drive, '') as link_drive,
             COALESCE(g.mensagem_acesso, '') as mensagem_acesso,
-            COALESCE(g.data_trabalho, 'Outubro 2026') as data_trabalho
+            COALESCE(g.data_trabalho, '') as data_trabalho
         FROM projetos p
-        LEFT JOIN galerias g ON g.projeto_id = p.id
+        JOIN galerias g ON g.projeto_id = p.id
         ORDER BY 
             CASE WHEN COALESCE(g.link_drive, '') != '' THEN 0 ELSE 1 END,
             p.id ASC
@@ -917,178 +982,132 @@ def api_get_lista_entregas():
 @app.get('/api/entrega/<galeria_id:int>')
 @rate_limit()
 def api_get_entrega(galeria_id):
-    """Retorna os dados públicos da entrega da galeria: dados do ensaio, link do Drive, mensagem personalizada e fotos entregues."""
-    conn = get_connection()
-    try:
-        real_gal_id = get_galeria_real_id(conn, galeria_id)
-        cur = conn.cursor()
-        cur.execute("SELECT * FROM galerias WHERE id = ?", (real_gal_id,))
-        galeria_row = cur.fetchone()
-        
-        # Se não achou por ID de galeria, busca pelo ID do projeto
-        if not galeria_row:
-            cur.execute("SELECT * FROM galerias WHERE projeto_id = ? ORDER BY id ASC LIMIT 1", (galeria_id,))
-            galeria_row = cur.fetchone()
-
-        if not galeria_row:
-            # Fallback para primeira galeria que tenha link do Drive
-            cur.execute("SELECT * FROM galerias WHERE link_drive != '' ORDER BY id ASC LIMIT 1")
-            galeria_row = cur.fetchone()
-
-        if not galeria_row:
-            cur.execute("SELECT * FROM galerias ORDER BY id ASC LIMIT 1")
-            galeria_row = cur.fetchone()
-
-        if not galeria_row:
+    with closing(get_connection()) as conn:
+        row = conn.execute('SELECT * FROM galerias WHERE id=?', (galeria_id,)).fetchone()
+        if not row:
             return json_response({'error': 'Entrega não encontrada.'}, 404)
-
-        galeria = dict(galeria_row)
-        real_gal_id = galeria['id']
-
-        # Busca dados do projeto associado
-        projeto = None
-        if galeria.get('projeto_id'):
-            cur.execute("SELECT id, nome_cliente, tipo_ensaio, status, prazo, avatar_img FROM projetos WHERE id = ?", (galeria['projeto_id'],))
-            proj_row = cur.fetchone()
-            if proj_row:
-                projeto = dict(proj_row)
-
-        if not projeto:
-            cur.execute("SELECT id, nome_cliente, tipo_ensaio, status, prazo, avatar_img FROM projetos WHERE id = ?", (galeria['id'],))
-            proj_row = cur.fetchone()
-            if proj_row:
-                projeto = dict(proj_row)
-
-        # Informações de contato do estúdio
+        galeria = dict(row)
+        galeria.pop('senha_galeria', None)
+        projeto = conn.execute("""
+            SELECT id, nome_cliente, tipo_ensaio, status, prazo, avatar_img FROM projetos WHERE id=?
+        """, (galeria['projeto_id'],)).fetchone()
+        projeto = dict(projeto) if projeto else None
+        preview = session_user()['tipo'] in ('admin', 'fotografo')
+        released = download_available(galeria)
+        fotos = []
+        aprovadas = 0
+        if preview or released:
+            fotos = [dict(foto) for foto in conn.execute("""
+                SELECT id, numero, titulo, arquivo, status FROM fotos WHERE galeria_id=? ORDER BY ordem, id
+            """, (galeria_id,)).fetchall()]
+            aprovadas = sum(foto['status'] in ('pacote', 'extra') for foto in fotos)
+            if not preview:
+                fotos = [foto for foto in fotos if photo_download_allowed(galeria, foto)]
+            for foto in fotos:
+                if released and photo_download_allowed(galeria, foto):
+                    foto['download_url'] = f"/api/entrega/{galeria_id}/fotos/{foto['id']}/download"
+            resolve_assets(fotos, 'arquivo')
+        else:
+            galeria['link_drive'] = ''
+        if not str(galeria.get('link_drive') or '').startswith('https://'):
+            galeria['link_drive'] = ''
+        resolve_assets([galeria], 'foto_capa')
+        if projeto:
+            resolve_assets([projeto], 'avatar_img')
         textos = get_site_textos()
-        contato = {
-            'nome_estudio': textos.get('hero_titulo', 'Casa da Foto Studio'),
-            'slogan': textos.get('header_slogan', 'Momentos que ficam'),
-            'whatsapp': textos.get('contato_whatsapp', '(11) 98765-4321'),
-            'email': textos.get('contato_email', 'contato@casadafoto.com')
-        }
-
-        # Fotos da galeria
-        cur.execute("SELECT id, numero, titulo, arquivo, status FROM fotos WHERE galeria_id = ? ORDER BY ordem ASC, id ASC", (real_gal_id,))
-        todas_fotos = [dict(f) for f in cur.fetchall()]
-        fotos_aprovadas = [f for f in todas_fotos if f.get('status') in ('pacote', 'extra')]
-        fotos_exibir = fotos_aprovadas if fotos_aprovadas else todas_fotos
-
-        # Identificação garantida do cliente e do ensaio
-        nome_cli = (projeto.get('nome_cliente') if projeto else None)
-        if not nome_cli:
-            gal_nome = galeria.get('nome', '')
-            if 'Galeria - ' in gal_nome:
-                nome_cli = gal_nome.replace('Galeria - ', '').strip()
-            elif gal_nome and gal_nome != 'Galeria demonstrativa':
-                nome_cli = gal_nome.strip()
-            else:
-                nome_cli = 'Cliente Especial'
-
-        tipo_ens = (projeto.get('tipo_ensaio') if projeto else None) or galeria.get('categoria') or 'Ensaio Fotográfico'
-
-        # Mensagem personalizada
-        msg_entrega = galeria.get('mensagem_acesso')
-        if not msg_entrega or len(msg_entrega.strip()) < 10:
-            msg_entrega = (
-                f"Olá {nome_cli}! ✨📸 É com imensa alegria que entregamos as fotos oficiais do seu {tipo_ens}! "
-                f"Cada imagem foi preparada e tratada com todo o cuidado, carinho e dedicação da equipe Casa da Foto Studio para eternizar os seus melhores momentos. "
-                f"Aproveite para visualizar e baixar todos os arquivos em alta resolução diretamente pelo Google Drive!"
-            )
-
         return json_response({
-            'success': True,
-            'galeria': galeria,
-            'projeto': projeto,
-            'nome_cliente': nome_cli,
-            'tipo_ensaio': tipo_ens,
-            'fotos': fotos_exibir,
-            'total_fotos': len(fotos_exibir),
-            'total_aprovadas': len(fotos_aprovadas),
-            'link_drive': galeria.get('link_drive', '') or '',
-            'mensagem_personalizada': msg_entrega,
-            'contato': contato
+            'success': True, 'galeria': galeria, 'projeto': projeto,
+            'nome_cliente': projeto['nome_cliente'] if projeto else galeria['nome'],
+            'tipo_ensaio': projeto['tipo_ensaio'] if projeto else galeria['categoria'],
+            'fotos': fotos, 'total_fotos': len(fotos), 'total_aprovadas': aprovadas,
+            'link_drive': galeria['link_drive'], 'download_disponivel': bool(released),
+            'mensagem_personalizada': galeria['mensagem_acesso'] or '',
+            'contato': {'nome_estudio': textos.get('hero_titulo', 'Casa da Foto Studio'),
+                        'slogan': textos.get('header_slogan', ''),
+                        'whatsapp': textos.get('contato_whatsapp', ''),
+                        'email': textos.get('contato_email', '')}
         })
-    finally:
-        conn.close()
 
-# ── ROTAS DE CATEGORIAS (Personalização de tipos de ensaio) ───────────────────
+
+def download_enabled(galeria):
+    return galeria['permitir_download'] and (
+        galeria['quando_disponibilizar'] == 'Imediatamente'
+        or galeria['status_galeria'] in ('Pronta para entrega', 'Concluído', 'Entregue', 'Finalizada')
+    )
+
+
+def sync_download_release(conn, galeria_id):
+    galeria = conn.execute('SELECT * FROM galerias WHERE id=?', (galeria_id,)).fetchone()
+    released = galeria['download_liberado_em']
+    if download_enabled(galeria):
+        if not released:
+            conn.execute('UPDATE galerias SET download_liberado_em=? WHERE id=?',
+                         (datetime.now(STUDIO_TIMEZONE).isoformat(), galeria_id))
+    elif released:
+        conn.execute('UPDATE galerias SET download_liberado_em=NULL WHERE id=?', (galeria_id,))
+
+
+def download_available(galeria):
+    if not download_enabled(galeria):
+        return False
+    released = galeria['download_liberado_em']
+    dias = galeria['prazo_download_dias']
+    return not released or not dias or datetime.now(STUDIO_TIMEZONE) < datetime.fromisoformat(released) + timedelta(days=dias)
+
+
+def photo_download_allowed(galeria, foto):
+    return galeria['fotos_liberadas'] == 'Todas as fotos' or foto['status'] in ('pacote', 'extra')
+
+
+@app.get('/api/entrega/<galeria_id:int>/fotos/<foto_id:int>/download')
+@rate_limit()
+def api_download_foto(galeria_id, foto_id):
+    from bottle import redirect
+
+    with closing(get_connection()) as conn:
+        galeria = conn.execute('SELECT * FROM galerias WHERE id=?', (galeria_id,)).fetchone()
+        foto = conn.execute('SELECT arquivo, titulo, numero, status FROM fotos WHERE id=? AND galeria_id=?',
+                            (foto_id, galeria_id)).fetchone()
+        if not galeria or not foto:
+            return json_response({'error': 'Foto não encontrada.'}, 404)
+        if not download_available(galeria) or not photo_download_allowed(galeria, foto):
+            return json_response({'error': 'Download indisponível para esta foto.'}, 403)
+        arquivo = foto['arquivo']
+        if arquivo.startswith(PRIVATE_MARKER):
+            url = resolver_arquivo_supabase(arquivo, expires_in=300, download=True)
+            if url:
+                redirect(url)
+        elif arquivo.startswith('https://'):
+            redirect(arquivo)
+        elif arquivo.startswith(('/uploads/', 'uploads/')):
+            filename = arquivo.rsplit('/', 1)[-1]
+            title = re.sub(r'[\x00-\x1f"\\/]', '_', foto['titulo'] or foto['numero'])
+            return static_file(filename, root=UPLOAD_DIR, download=title + os.path.splitext(filename)[1])
+        return json_response({'error': 'Arquivo indisponível.'}, 404)
+
 
 @app.get('/api/categorias')
 @rate_limit()
 def api_get_categorias():
-    conn = get_connection()
-    try:
-        cur = conn.cursor()
-        try:
-            cur.execute("SELECT * FROM categorias ORDER BY nome ASC")
-            rows = [dict(r) for r in cur.fetchall()]
-        except Exception:
-            cur.execute("""
-            CREATE TABLE IF NOT EXISTS categorias (
-                id SERIAL PRIMARY KEY,
-                nome VARCHAR(100) UNIQUE NOT NULL,
-                criado_em TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-            )
-            """)
-            conn.commit()
-            rows = []
+    with closing(get_connection()) as conn:
+        return json_response([dict(row) for row in conn.execute('SELECT * FROM categorias ORDER BY nome').fetchall()])
 
-        if not rows:
-            padroes = [
-                'Galeria demonstrativa', 'Ensaio Família', 'Gestante', 'Newborn',
-                'Casamento', 'Aniversário / 15 Anos', 'Formatura', 'Ensaio Casal',
-                'Retrato Profissional', 'Smash the Cake', 'Batizado', 'Eventos / Festas'
-            ]
-            for p in padroes:
-                try:
-                    cur.execute("INSERT INTO categorias (nome) VALUES (?)", (p,))
-                except Exception:
-                    pass
-            conn.commit()
-            cur.execute("SELECT * FROM categorias ORDER BY nome ASC")
-            rows = [dict(r) for r in cur.fetchall()]
-
-        return json_response(rows)
-    finally:
-        conn.close()
 
 @app.post('/api/categorias')
 @rate_limit(30)
 def api_add_categoria():
-    data = get_body()
-    nome = sanitize_str(data.get('nome', ''), 100).strip()
+    nome = sanitize_str(get_body().get('nome'), 100)
     if not nome:
         return json_response({'error': 'Nome da categoria é obrigatório.'}, 400)
-
-    conn = get_connection()
-    try:
-        cur = conn.cursor()
-        try:
-            cur.execute("SELECT id, nome FROM categorias WHERE LOWER(nome) = ?", (nome.lower(),))
-            existente = cur.fetchone()
-        except Exception:
-            cur.execute("""
-            CREATE TABLE IF NOT EXISTS categorias (
-                id SERIAL PRIMARY KEY,
-                nome VARCHAR(100) UNIQUE NOT NULL,
-                criado_em TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-            )
-            """)
+    with closing(get_connection()) as conn:
+        row = conn.execute('SELECT id, nome FROM categorias WHERE LOWER(nome)=?', (nome.lower(),)).fetchone()
+        if row:
+            categoria = dict(row)
+        else:
+            categoria = {'nome': nome, 'id': conn.execute('INSERT INTO categorias (nome) VALUES (?)', (nome,)).lastrowid}
             conn.commit()
-            existente = None
+        return json_response({'success': True, 'categoria': categoria, **categoria})
 
-        if existente:
-            return json_response({'success': True, 'categoria': {'id': existente['id'], 'nome': existente['nome']}, 'id': existente['id'], 'nome': existente['nome'], 'mensagem': 'Categoria já existente.'})
-
-        cur.execute("INSERT INTO categorias (nome) VALUES (?)", (nome,))
-        novo_id = cur.lastrowid
-        conn.commit()
-        return json_response({'success': True, 'categoria': {'id': novo_id, 'nome': nome}, 'id': novo_id, 'nome': nome, 'mensagem': f'Categoria "{nome}" cadastrada com sucesso!'})
-    except Exception as e:
-        return json_response({'error': f'Erro ao salvar categoria: {str(e)}'}, 500)
-    finally:
-        conn.close()
 
 @app.delete('/api/categorias/<cat_id:int>')
 @rate_limit(30)
@@ -1105,37 +1124,20 @@ def api_delete_categoria(cat_id):
 @app.get('/api/galeria/<galeria_id:int>/fotos')
 @rate_limit()
 def api_get_fotos(galeria_id):
-    """
-    Retorna TODAS as fotos da galeria sem LIMIT arbitrário.
-    Ordenação determinística: ordem ASC, id ASC — garante que as últimas fotos
-    enviadas sempre apareçam, mesmo em ensaios com centenas de arquivos.
-    """
-    conn = get_connection()
-    galeria_id = get_galeria_real_id(conn, galeria_id)
-    cur = conn.cursor()
-    # Dupla ordenação: coluna 'ordem' (posição manual) e 'id' (ordem de inserção).
-    # Isso evita que fotos do final de lotes grandes sejam truncadas ou reordenadas.
-    cur.execute(
-        "SELECT * FROM fotos WHERE galeria_id = ? ORDER BY ordem ASC, id ASC",
-        (galeria_id,)
-    )
-    rows = [dict(r) for r in cur.fetchall()]
+    with closing(get_connection()) as conn:
+        gal = conn.execute('SELECT limite_pacote FROM galerias WHERE id=?', (galeria_id,)).fetchone()
+        if not gal:
+            return json_response({'error': 'Galeria não encontrada.'}, 404)
+        rows = [dict(row) for row in conn.execute(
+            'SELECT * FROM fotos WHERE galeria_id=? ORDER BY ordem, id', (galeria_id,)
+        ).fetchall()]
+        return json_response({'fotos': resolve_assets(rows, 'arquivo'), 'totais': {
+            'total': len(rows), 'pacote': sum(row['status'] == 'pacote' for row in rows),
+            'extra': sum(row['status'] == 'extra' for row in rows),
+            'nao_selecionada': sum(row['status'] == 'nao_selecionada' for row in rows),
+            'limite_pacote': gal['limite_pacote']
+        }})
 
-    # Busca limite do pacote da galeria
-    cur.execute("SELECT limite_pacote FROM galerias WHERE id = ?", (galeria_id,))
-    gal = cur.fetchone()
-    limite = gal['limite_pacote'] if gal else 10
-
-    pacote_count = sum(1 for r in rows if r['status'] == 'pacote')
-    extra_count  = sum(1 for r in rows if r['status'] == 'extra')
-    nao_count    = sum(1 for r in rows if r['status'] == 'nao_selecionada')
-    conn.close()
-
-    return json_response({'fotos': rows, 'totais': {
-        'total': len(rows), 'pacote': pacote_count,
-        'extra': extra_count, 'nao_selecionada': nao_count,
-        'limite_pacote': limite
-    }})
 
 @app.get('/api/galeria/<galeria_id:int>/fotos/integridade')
 @rate_limit()
@@ -1146,7 +1148,7 @@ def api_check_fotos_integridade(galeria_id):
     Útil para detectar uploads parcialmente completos.
     """
     conn = get_connection()
-    real_id = get_galeria_real_id(conn, galeria_id)
+    real_id = galeria_id
     cur = conn.cursor()
     cur.execute("SELECT COUNT(*) FROM fotos WHERE galeria_id = ?", (real_id,))
     row = cur.fetchone()
@@ -1160,228 +1162,197 @@ def api_check_fotos_integridade(galeria_id):
     return json_response({
         'galeria_id': real_id,
         'total_fotos_banco': total_banco,
-        'ultimas_10_inseridas': ultimas,
+        'ultimas_10_inseridas': resolve_assets(ultimas, 'arquivo'),
         'mensagem': f'{total_banco} foto(s) gravada(s) com sucesso no banco para esta galeria.'
     })
 
-@app.post('/api/galeria/<galeria_id:int>/fotos')
-@rate_limit(60)
-def api_add_fotos_galeria(galeria_id):
-    """Adiciona fotos enviadas pelo fotógrafo para a galeria do cliente"""
-    data = get_body()
-    fotos_list = data.get('fotos')
-    if not fotos_list:
-        fotos_list = [data]
-    
-    conn = get_connection()
-    cur = conn.cursor()
-    cur.execute("SELECT COUNT(*) FROM fotos WHERE galeria_id = ?", (galeria_id,))
-    total_atual = cur.fetchone()[0]
-    
-    uploads_dir = os.path.join(BASE_DIR, 'uploads')
-    os.makedirs(uploads_dir, exist_ok=True)
+PHOTO_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.webp', '.gif'}
+MAX_PHOTO_BYTES = 20 * 1024 * 1024
 
-    inseridas = []
-    for i, f in enumerate(fotos_list):
-        idx = total_atual + i + 1
-        raw_num = f.get('numero') or f.get('filename') or f"Foto {idx:03d}"
-        numero = sanitize_str(raw_num, 80)
-        titulo = sanitize_str(f.get('titulo') or numero, 150)
-        arquivo = sanitize_str(f.get('arquivo', ''), 400)
-        
-        # Salva imagem caso tenha vindo em base64
-        img_b64 = f.get('image')
-        if img_b64:
-            try:
-                if ',' in img_b64:
-                    _, b64 = img_b64.split(',', 1)
-                else:
-                    b64 = img_b64
-                raw_bytes = base64.b64decode(b64)
-                ext = os.path.splitext(raw_num)[1].lower()
-                if ext not in ('.jpg', '.jpeg', '.png', '.webp', '.gif'):
-                    ext = '.jpg'
-                base_clean = re.sub(r'[^a-zA-Z0-9_\-]', '_', os.path.splitext(raw_num)[0]) or f"foto_{idx}"
-                t_stamp = int(time.time() * 1000) % 10000000
-                fname = f"gal_{galeria_id}_{base_clean}_{t_stamp}_{i}{ext}"
-                arquivo = salvar_imagem_upload(raw_bytes, fname)
-            except Exception as e:
-                pass
 
-        if not arquivo:
-            arquivo = 'assets/logo/logo.png'
+def photo_filename(filename):
+    nome = sanitize_str(filename, 150)
+    base, ext = os.path.splitext(nome)
+    if not base or ext.lower() not in PHOTO_EXTENSIONS:
+        halt_json('Use uma imagem JPG, PNG, WebP ou GIF.', 400)
+    return base, ext.lower()
 
-        cur.execute("""
-        INSERT INTO fotos (galeria_id, numero, titulo, arquivo, status, ordem)
-        VALUES (?, ?, ?, ?, 'nao_selecionada', ?)
-        """, (galeria_id, numero, titulo, arquivo, idx))
-        inseridas.append({'id': cur.lastrowid, 'numero': numero, 'titulo': titulo, 'arquivo': arquivo})
-    
-    # Se a galeria ainda não tem uma foto_capa personalizada, define a primeira foto como capa
-    cur.execute("SELECT foto_capa FROM galerias WHERE id = ?", (galeria_id,))
-    gal_row = cur.fetchone()
-    if gal_row and (not gal_row['foto_capa'] or gal_row['foto_capa'] == 'assets/logo/logo.png' or gal_row['foto_capa'] == 'Foto 001'):
-        if inseridas:
-            cur.execute("UPDATE galerias SET foto_capa = ? WHERE id = ?", (inseridas[0]['arquivo'], galeria_id))
 
-    conn.commit()
-    conn.close()
-    return json_response({'success': True, 'inseridas': inseridas, 'count': len(inseridas)})
+def new_photo_key(galeria_id, ext):
+    return f'gal_{galeria_id}_{uuid.uuid4().hex}{ext}'
 
-@app.post('/api/galeria/<galeria_id:int>/upload-fotos')
-@rate_limit(30)
-def api_upload_fotos_multipart(galeria_id):
-    """
-    Recebe upload de fotos via multipart/form-data e insere na galeria com:
-      - Processamento sequencial em lotes de BATCH_SIZE (evita OOM com muitos arquivos).
-      - Tratamento granular de erros: falha em uma foto não interrompe as demais.
-      - Confirmação de escrita no storage ANTES do INSERT no banco (integridade).
-      - Relatório final com total enviado, salvos com sucesso e lista de falhas.
-    """
-    BATCH_SIZE = 4          # Máximo de arquivos processados por vez
-    EXTENSOES_PERMITIDAS = {'.jpg', '.jpeg', '.png', '.webp', '.gif'}
-    TAMANHO_MAX = 20 * 1024 * 1024  # 20 MB por arquivo
 
-    conn = get_connection()
-    try:
-        real_id = get_galeria_real_id(conn, galeria_id)
-        cur = conn.cursor()
-        cur.execute("SELECT id FROM galerias WHERE id = ?", (real_id,))
-        if not cur.fetchone():
-            return json_response({'error': 'Galeria não encontrada'}, 404)
+def photo_is_valid(content, ext):
+    if not 0 < len(content) <= MAX_PHOTO_BYTES:
+        return False
+    if ext in ('.jpg', '.jpeg'):
+        return content.startswith(bytes.fromhex('ffd8ff'))
+    if ext == '.png':
+        return content.startswith(bytes.fromhex('89504e470d0a1a0a'))
+    if ext == '.gif':
+        return content.startswith((b'GIF87a', b'GIF89a'))
+    return content.startswith(b'RIFF') and content[8:12] == b'WEBP'
 
-        # Captura contagem atual ANTES do loop para numerar sequencialmente
-        cur.execute("SELECT COUNT(*) FROM fotos WHERE galeria_id = ?", (real_id,))
-        cnt_row = cur.fetchone()
-        total_atual = 0
-        if cnt_row is not None:
-            total_atual = cnt_row['count'] if isinstance(cnt_row, dict) and 'count' in cnt_row else cnt_row[0]
 
-        arquivos = request.files.getall('fotos') or []
-        if not arquivos:
-            return json_response({'error': 'Nenhum arquivo recebido. Use o campo "fotos" no FormData.'}, 400)
-
-        total_recebidos = len(arquivos)
-        inseridas = []   # Fotos salvas com sucesso no storage E no banco
-        erros = []       # Falhas por arquivo (com motivo)
-
-        # ── Processa em lotes de BATCH_SIZE ────────────────────────────────
-        for lote_inicio in range(0, total_recebidos, BATCH_SIZE):
-            lote = arquivos[lote_inicio : lote_inicio + BATCH_SIZE]
-
-            for upload_file in lote:
-                nome_original = upload_file.filename or f'foto_sem_nome_{lote_inicio}'
-                ext = os.path.splitext(nome_original)[1].lower()
-
-                # ── Validação de extensão ───────────────────────────────────
-                if ext not in EXTENSOES_PERMITIDAS:
-                    erros.append({'arquivo': nome_original, 'motivo': f'Extensão não permitida: {ext}'})
-                    print(f'[Upload] SKIP {nome_original}: extensão inválida ({ext})')
-                    continue
-
-                # ── Leitura dos bytes ───────────────────────────────────────
-                try:
-                    raw_bytes = upload_file.file.read()
-                except Exception as read_err:
-                    erros.append({'arquivo': nome_original, 'motivo': f'Erro ao ler arquivo: {read_err}'})
-                    print(f'[Upload] ERRO leitura {nome_original}: {read_err}')
-                    continue
-
-                if len(raw_bytes) > TAMANHO_MAX:
-                    erros.append({'arquivo': nome_original, 'motivo': 'Arquivo excede 20 MB'})
-                    print(f'[Upload] SKIP {nome_original}: excede 20 MB')
-                    continue
-
-                if len(raw_bytes) == 0:
-                    erros.append({'arquivo': nome_original, 'motivo': 'Arquivo vazio (0 bytes)'})
-                    print(f'[Upload] SKIP {nome_original}: arquivo vazio')
-                    continue
-
-                # ── Geração do nome único no storage ───────────────────────
-                idx = total_atual + len(inseridas) + 1
-                base_clean = re.sub(r'[^a-zA-Z0-9_\-]', '_', os.path.splitext(nome_original)[0]) or f'foto_{idx}'
-                fname = f"gal_{real_id}_{base_clean}_{uuid.uuid4().hex[:8]}{ext}"
-
-                # ── ESCRITA NO STORAGE (Supabase / disco local) ─────────────
-                # O INSERT no banco SÓ ocorre após confirmação desta etapa.
-                try:
-                    arquivo_url = salvar_imagem_upload(raw_bytes, fname)
-                    if not arquivo_url:
-                        raise ValueError('salvar_imagem_upload retornou vazio')
-                except Exception as save_err:
-                    erros.append({'arquivo': nome_original, 'motivo': f'Erro ao salvar no storage: {save_err}'})
-                    print(f'[Upload] ERRO storage {nome_original}: {save_err}')
-                    continue  # Não insere no banco — integridade garantida
-
-                # ── INSERT NO BANCO (apenas após confirmação do storage) ────
-                numero = f"Foto {idx:03d}"
-                titulo = os.path.splitext(nome_original)[0]
-                try:
-                    cur.execute("""
-                    INSERT INTO fotos (galeria_id, numero, titulo, arquivo, status, ordem)
-                    VALUES (?, ?, ?, ?, 'nao_selecionada', ?)
-                    """, (real_id, numero, titulo, arquivo_url, idx))
-                    foto_id = cur.lastrowid
-                    inseridas.append({
-                        'id': foto_id,
-                        'numero': numero,
-                        'titulo': titulo,
-                        'arquivo': arquivo_url
-                    })
-                    print(f'[Upload] OK {nome_original} → id={foto_id}, url={arquivo_url[:60]}')
-                except Exception as db_err:
-                    erros.append({'arquivo': nome_original, 'motivo': f'Erro ao registrar no banco: {db_err}'})
-                    print(f'[Upload] ERRO banco {nome_original}: {db_err}')
-                    continue
-
-            # Commit parcial a cada lote: reduz risco de perda por timeout
-            conn.commit()
-
-        # ── Atualiza capa da galeria se ainda não tinha ────────────────────
-        if inseridas:
-            cur.execute("SELECT foto_capa FROM galerias WHERE id = ?", (real_id,))
-            gal_row = cur.fetchone()
-            if gal_row and (not gal_row['foto_capa'] or gal_row['foto_capa'] in ('assets/logo/logo.png', 'Foto 001')):
-                cur.execute("UPDATE galerias SET foto_capa = ? WHERE id = ?", (inseridas[0]['arquivo'], real_id))
-
-        # ── Registro de atividade ──────────────────────────────────────────
-        agora = datetime.now().strftime("%d %b %Y %H:%M")
-        if inseridas:
-            desc = (f'Upload via painel: {len(inseridas)} de {total_recebidos} foto(s) processada(s).'
-                    + (f' {len(erros)} falha(s).' if erros else ''))
-            conn.execute("""
-            INSERT INTO atividades (galeria_id, data_hora, autor_tipo, titulo, descricao, dispositivo, tipo_badge)
-            VALUES (?, ?, 'Fotógrafo', ?, ?, 'Computador', 'Fotógrafo')
-            """, (real_id, agora, f'{len(inseridas)} foto(s) adicionadas', desc))
+def store_photo_rows(galeria_id, files):
+    with closing(get_connection()) as conn:
+        lock_galeria(conn)
+        gal = conn.execute('SELECT foto_capa FROM galerias WHERE id=?', (galeria_id,)).fetchone()
+        if not gal:
+            halt_json('Galeria não encontrada.', 404)
+        ordem = conn.execute('SELECT COALESCE(MAX(ordem), 0) FROM fotos WHERE galeria_id=?',
+                             (galeria_id,)).fetchone()[0]
+        inseridas = []
+        for titulo, arquivo in files:
+            row = None
+            if arquivo.startswith(PRIVATE_MARKER):
+                row = conn.execute('SELECT id, numero, titulo, arquivo FROM fotos WHERE galeria_id=? AND arquivo=?',
+                                   (galeria_id, arquivo)).fetchone()
+            if row:
+                inseridas.append(dict(row))
+                continue
+            ordem += 1
+            numero = f'Foto {ordem:03d}'
+            foto_id = conn.execute("""
+                INSERT INTO fotos (galeria_id, numero, titulo, arquivo, status, ordem)
+                VALUES (?, ?, ?, ?, 'nao_selecionada', ?)
+            """, (galeria_id, numero, titulo, arquivo, ordem)).lastrowid
+            inseridas.append({'id': foto_id, 'numero': numero, 'titulo': titulo, 'arquivo': arquivo})
+        if inseridas and gal['foto_capa'] in (None, '', 'assets/logo/logo.png', 'Foto 001'):
+            conn.execute('UPDATE galerias SET foto_capa=? WHERE id=?', (inseridas[0]['arquivo'], galeria_id))
         conn.commit()
+        return resolve_assets(inseridas, 'arquivo')
 
-        # ── Relatório final ────────────────────────────────────────────────
-        resultado = {
-            'success': len(inseridas) > 0,
-            'total_recebidos': total_recebidos,
-            'count': len(inseridas),
-            'inseridas': inseridas,
-            'total_erros': len(erros),
-        }
-        if erros:
-            resultado['erros'] = erros
-            # Simplifica erros para exibição frontend (lista de strings)
-            resultado['erros_resumo'] = [f"{e['arquivo']}: {e['motivo']}" for e in erros]
-        return json_response(resultado)
 
-    finally:
-        conn.close()
+def check_gallery_exists(galeria_id):
+    with closing(get_connection()) as conn:
+        if not conn.execute('SELECT id FROM galerias WHERE id=?', (galeria_id,)).fetchone():
+            halt_json('Galeria não encontrada.', 404)
+
+
+@app.post('/api/galeria/<galeria_id:int>/upload-fotos/assinar')
+@rate_limit(300)
+def api_sign_photo_upload(galeria_id):
+    check_gallery_exists(galeria_id)
+    if not is_supabase_configured():
+        return json_response({'direto': False})
+    data = get_body()
+    _, ext = photo_filename(data.get('filename'))
+    tamanho = data.get('tamanho')
+    if type(tamanho) is not int or not 0 < tamanho <= MAX_PHOTO_BYTES:
+        return json_response({'error': 'O arquivo precisa ter até 20 MB.'}, 400)
+    arquivo = new_photo_key(galeria_id, ext)
+    return json_response({'direto': True, 'url': assinar_upload_supabase(arquivo), 'arquivo': arquivo})
+
+
+@app.post('/api/galeria/<galeria_id:int>/upload-fotos/confirmar')
+@rate_limit(300)
+def api_confirm_photo_upload(galeria_id):
+    data = get_body()
+    titulo, ext = photo_filename(data.get('filename'))
+    arquivo = data.get('arquivo')
+    if (not is_supabase_configured() or not isinstance(arquivo, str) or
+        not re.fullmatch(rf'gal_{galeria_id}_[0-9a-f]{{32}}{re.escape(ext)}', arquivo)):
+        return json_response({'error': 'Arquivo inválido.'}, 400)
+    if not arquivo_supabase_existe(arquivo):
+        return json_response({'error': 'O Storage ainda não recebeu a foto.'}, 409)
+    inseridas = store_photo_rows(galeria_id, [(titulo, PRIVATE_MARKER + arquivo)])
+    return json_response({'success': True, 'count': 1, 'inseridas': inseridas, 'total_erros': 0}, 201)
+
+
+@app.post('/api/galeria/<galeria_id:int>/fotos')
+@app.post('/api/galeria/<galeria_id:int>/upload-fotos')
+@rate_limit(300)
+def api_gallery_upload(galeria_id):
+    check_gallery_exists(galeria_id)
+    arquivos = []
+    erros = []
+    if request.content_type.startswith('multipart/form-data'):
+        if request.content_length > 40 * 1024 * 1024:
+            return json_response({'error': 'Envie até 40 MB por lote.'}, 413)
+        uploads = request.files.getall('fotos')
+        for upload in uploads:
+            nome = upload.filename
+            ext = os.path.splitext(nome)[1].lower()
+            arquivos.append((nome, ext, upload.file.read(MAX_PHOTO_BYTES + 1)))
+    else:
+        data = get_body()
+        fotos = data.get('fotos', [data])
+        if not isinstance(fotos, list) or any(not isinstance(foto, dict) for foto in fotos):
+            return json_response({'error': 'Lista de fotos inválida.'}, 400)
+        for foto in fotos:
+            nome = sanitize_str(foto.get('filename') or foto.get('numero') or foto.get('titulo'), 150) or 'Foto.jpg'
+            ext = os.path.splitext(nome)[1].lower() or '.jpg'
+            image = foto.get('image')
+            if not image and isinstance(foto.get('arquivo'), str) and foto['arquivo']:
+                url = foto['arquivo']
+                if url.startswith(('https://', '/uploads/', 'uploads/', 'assets/')):
+                    arquivos.append((nome, ext, url))
+                    continue
+            try:
+                content = base64.b64decode(image.split(',', 1)[-1], validate=True) if isinstance(image, str) else b''
+            except ValueError:
+                content = b''
+            arquivos.append((nome, ext, content))
+    if not arquivos:
+        return json_response({'error': 'Envie pelo menos uma foto no campo fotos.'}, 400)
+
+    salvas = []
+    for nome, ext, content in arquivos:
+        if isinstance(content, str):
+            salvas.append((nome, content))
+            continue
+        if ext not in PHOTO_EXTENSIONS or not photo_is_valid(content, ext):
+            erros.append({'arquivo': nome, 'motivo': 'Formato inválido ou arquivo acima de 20 MB.'})
+            continue
+        try:
+            arquivo = salvar_imagem_upload(content, new_photo_key(galeria_id, ext), private=True)
+        except (OSError, SupabaseError):
+            erros.append({'arquivo': nome, 'motivo': 'Não foi possível gravar no Storage.'})
+        else:
+            salvas.append((os.path.splitext(nome)[0], arquivo))
+    inseridas = store_photo_rows(galeria_id, salvas) if salvas else []
+    result = {'success': bool(inseridas), 'total_recebidos': len(arquivos), 'count': len(inseridas),
+              'inseridas': inseridas, 'total_erros': len(erros), 'erros': erros,
+              'erros_resumo': [f"{item['arquivo']}: {item['motivo']}" for item in erros]}
+    if not inseridas:
+        result['error'] = 'Nenhuma foto foi salva.'
+    return json_response(result, 201 if inseridas else 422)
+
 
 @app.delete('/api/galeria/<galeria_id:int>/fotos/<foto_id:int>')
 @rate_limit()
 def api_delete_foto_galeria(galeria_id, foto_id):
-    """Exclui uma foto da galeria"""
-    conn = get_connection()
-    real_gal_id = get_galeria_real_id(conn, galeria_id)
-    conn.execute("DELETE FROM fotos WHERE id = ? AND galeria_id = ?", (foto_id, real_gal_id))
-    conn.commit()
-    conn.close()
+    with closing(get_connection()) as conn:
+        lock_galeria(conn)
+        row = conn.execute('SELECT arquivo FROM fotos WHERE id=? AND galeria_id=?', (foto_id, galeria_id)).fetchone()
+        if not row:
+            return json_response({'error': 'Foto não encontrada.'}, 404)
+        arquivo = row['arquivo']
+        conn.execute('DELETE FROM fotos WHERE id=? AND galeria_id=?', (foto_id, galeria_id))
+        capa = conn.execute('SELECT arquivo FROM fotos WHERE galeria_id=? ORDER BY ordem, id LIMIT 1',
+                            (galeria_id,)).fetchone()
+        conn.execute('UPDATE galerias SET foto_capa=? WHERE id=? AND foto_capa=?',
+                     (capa['arquivo'] if capa else 'assets/logo/logo.png', galeria_id, arquivo))
+        conn.commit()
+    remove_gallery_file(galeria_id, arquivo)
     return json_response({'success': True, 'deleted': foto_id})
+
+
+def remove_gallery_file(galeria_id, arquivo):
+    if not arquivo:
+        return
+    name = arquivo.removeprefix(PRIVATE_MARKER).removeprefix('/uploads/')
+    if not re.fullmatch(rf'gal_{galeria_id}_[0-9a-f]{{32}}\.(?:jpg|jpeg|png|webp|gif)', name):
+        return
+    try:
+        if arquivo.startswith(PRIVATE_MARKER):
+            remover_arquivo_supabase(arquivo)
+        elif arquivo.startswith('/uploads/'):
+            os.unlink(os.path.join(UPLOAD_DIR, name))
+    except (SupabaseError, OSError):
+        log_error('backend', 'Falha ao remover imagem excluída', name, request.path)
+
 
 @app.put('/api/galeria/<galeria_id:int>/fotos/<foto_id:int>/capa')
 @app.post('/api/galeria/<galeria_id:int>/fotos/<foto_id:int>/capa')
@@ -1389,7 +1360,7 @@ def api_delete_foto_galeria(galeria_id, foto_id):
 def api_set_capa_foto(galeria_id, foto_id):
     """Define uma foto específica como a capa oficial da galeria"""
     conn = get_connection()
-    real_gal_id = get_galeria_real_id(conn, galeria_id)
+    real_gal_id = galeria_id
     cur = conn.cursor()
     cur.execute("SELECT arquivo, numero, titulo FROM fotos WHERE id = ? AND galeria_id = ?", (foto_id, real_gal_id))
     row = cur.fetchone()
@@ -1400,14 +1371,14 @@ def api_set_capa_foto(galeria_id, foto_id):
     conn.execute("UPDATE galerias SET foto_capa = ? WHERE id = ?", (arquivo, real_gal_id))
     conn.commit()
     conn.close()
-    return json_response({'success': True, 'foto_capa': arquivo, 'numero': row['numero']})
+    return json_response({'success': True, 'foto_capa': resolver_arquivo_supabase(arquivo), 'numero': row['numero']})
 
 @app.get('/api/galeria/<galeria_id:int>/selecionadas')
 @rate_limit()
 def api_get_fotos_selecionadas(galeria_id):
     """Retorna fotos escolhidas pelo cliente e nomes formatados para busca no Windows 10 e 11"""
     conn = get_connection()
-    real_gal_id = get_galeria_real_id(conn, galeria_id)
+    real_gal_id = galeria_id
     cur = conn.cursor()
     cur.execute("""
     SELECT id, numero, titulo, arquivo, status 
@@ -1418,23 +1389,14 @@ def api_get_fotos_selecionadas(galeria_id):
     rows = [dict(r) for r in cur.fetchall()]
     conn.close()
     
-    nomes_simples = []
-    for r in rows:
-        arq = os.path.basename(r['arquivo'])
-        # Se for um nome de arquivo real (ex: IMG_1234.jpg) usa o nome base sem extensão, senão usa o número/título
-        if '.' in arq and not arq.startswith('capa_') and not arq.startswith('logo.'):
-            nome_puro = os.path.splitext(arq)[0]
-            nomes_simples.append(nome_puro)
-        else:
-            nomes_simples.append(r['titulo'] or r['numero'])
-    
+    nomes_simples = [os.path.splitext(row['titulo'] or row['numero'])[0] for row in rows]
     texto_virgula = ", ".join(nomes_simples)
     texto_linhas  = "\n".join(nomes_simples)
     # Formato otimizado de busca no Windows 10 e Windows 11 Explorer: "Foto 001" OR "Foto 002"
     texto_windows = " OR ".join([f'"{n}"' for n in nomes_simples]) if nomes_simples else ""
     
     return json_response({
-        'fotos': rows,
+        'fotos': resolve_assets(rows, 'arquivo'),
         'total': len(rows),
         'pacote_count': sum(1 for r in rows if r['status'] == 'pacote'),
         'extra_count': sum(1 for r in rows if r['status'] == 'extra'),
@@ -1444,160 +1406,174 @@ def api_get_fotos_selecionadas(galeria_id):
         'texto_windows': texto_windows
     })
 
+def parse_selection_date(prazo):
+    for fmt in ('%Y-%m-%d', '%d/%m/%Y'):
+        try:
+            return datetime.strptime(prazo, fmt).date()
+        except (ValueError, TypeError):
+            continue
+
+
+def prazo_expirado(galeria):
+    dia = parse_selection_date(galeria['prazo_selecao'])
+    if not dia:
+        return False
+    try:
+        horario = clock_time.fromisoformat(galeria['horario_prazo'] or '23:59')
+    except (ValueError, TypeError):
+        horario = clock_time(23, 59)
+    fim = datetime.combine(dia, horario, tzinfo=STUDIO_TIMEZONE)
+    return datetime.now(STUDIO_TIMEZONE) >= fim
+
+
+def selection_permission(conn, galeria_id):
+    user = session_user()
+    if not user or user['tipo'] != 'cliente':
+        return True
+    row = conn.execute("""
+        SELECT id FROM destinatarios WHERE galeria_id=? AND
+            (cliente_id=? OR (cliente_id IS NULL AND (LOWER(email)=? OR LOWER(email)=?))) AND
+            COALESCE(LOWER(permissao), '') NOT IN ('apenas visualizar', 'somente visualizar')
+        LIMIT 1
+    """, (galeria_id, user['id'], (user.get('email') or '').lower(), (user.get('login') or '').lower())).fetchone()
+    return row is not None
+
+
+def editable_gallery(conn, galeria_id):
+    lock_galeria(conn)
+    galeria = conn.execute('SELECT * FROM galerias WHERE id=?', (galeria_id,)).fetchone()
+    if not galeria:
+        halt_json('Galeria não encontrada.', 404)
+    if galeria['selecao_bloqueada']:
+        halt_json('A seleção está bloqueada pelo estúdio.', 403)
+    if prazo_expirado(galeria):
+        halt_json('O prazo de seleção terminou.', 403)
+    if not selection_permission(conn, galeria_id):
+        halt_json('Esta galeria está disponível somente para visualização.', 403)
+    return galeria
+
+
+def selection_counts(conn, galeria_id):
+    row = conn.execute("""
+        SELECT COUNT(CASE WHEN status='pacote' THEN 1 END) AS pacote,
+               COUNT(CASE WHEN status='extra' THEN 1 END) AS extra
+        FROM fotos WHERE galeria_id=?
+    """, (galeria_id,)).fetchone()
+    return row['pacote'], row['extra']
+
+
+def validate_selection(galeria, pacote, extra):
+    if pacote > galeria['limite_pacote']:
+        halt_json(f"O pacote permite até {galeria['limite_pacote']} fotos.", 409)
+    if extra and not galeria['permitir_extras']:
+        halt_json('Esta galeria não permite fotos extras.', 409)
+
+
+def sync_selection(conn, galeria_id, pacote, extra, status):
+    conn.execute("""
+        UPDATE destinatarios SET fotos_pacote_count=?, fotos_extras_count=?, status_convite=?
+        WHERE galeria_id=?
+    """, (pacote, extra, status, galeria_id))
+
+
 @app.post('/api/galeria/<galeria_id:int>/fotos/<foto_id:int>/toggle')
-@rate_limit()
-def api_toggle_foto(galeria_id, foto_id):
-    conn = get_connection()
-    real_gal_id = get_galeria_real_id(conn, galeria_id)
-    cur = conn.cursor()
-
-    cur.execute("SELECT selecao_bloqueada FROM galerias WHERE id = ?", (real_gal_id,))
-    grow = cur.fetchone()
-    if grow and grow['selecao_bloqueada']:
-        conn.close()
-        return json_response({'error': 'A seleção está bloqueada para análise pelo fotógrafo. Aguarde a liberação do estúdio caso precise realizar ajustes.'}, 403)
-
-    cur.execute("SELECT status FROM fotos WHERE id = ? AND galeria_id = ?", (foto_id, real_gal_id))
-    row = cur.fetchone()
-    if not row:
-        conn.close()
-        return json_response({'error': 'Foto não encontrada'}, 404)
-
-    cur_status = row['status']
-    ciclo = {'nao_selecionada': 'pacote', 'pacote': 'extra', 'extra': 'nao_selecionada'}
-    novo_status = ciclo.get(cur_status, 'nao_selecionada')
-
-    cur.execute("UPDATE fotos SET status = ? WHERE id = ? AND galeria_id = ?",
-                (novo_status, foto_id, real_gal_id))
-
-    cur.execute("SELECT COUNT(*) FROM fotos WHERE galeria_id=? AND status='pacote'", (real_gal_id,))
-    pct = cur.fetchone()[0]
-    cur.execute("SELECT COUNT(*) FROM fotos WHERE galeria_id=? AND status='extra'", (real_gal_id,))
-    ext = cur.fetchone()[0]
-    cur.execute("UPDATE destinatarios SET fotos_pacote_count=?, fotos_extras_count=? WHERE galeria_id=?",
-                (pct, ext, real_gal_id))
-
-    conn.commit()
-    conn.close()
-    return json_response({'success': True, 'foto_id': foto_id, 'status': novo_status,
-                          'pacote': pct, 'extra': ext})
-
 @app.post('/api/galeria/<galeria_id:int>/fotos/<foto_id:int>/status')
+@app.put('/api/galeria/<galeria_id:int>/fotos/<foto_id:int>/status')
 @rate_limit()
 def api_set_foto_status(galeria_id, foto_id):
     data = get_body()
-    novo_status = data.get('status', 'nao_selecionada')
-    if novo_status not in ('pacote', 'extra', 'nao_selecionada'):
-        return json_response({'error': 'Status inválido'}, 400)
-    conn = get_connection()
-    real_gal_id = get_galeria_real_id(conn, galeria_id)
-    cur = conn.cursor()
+    with closing(get_connection()) as conn:
+        galeria = editable_gallery(conn, galeria_id)
+        foto = conn.execute('SELECT status, favoritada FROM fotos WHERE id=? AND galeria_id=?',
+                            (foto_id, galeria_id)).fetchone()
+        if not foto:
+            return json_response({'error': 'Foto não encontrada.'}, 404)
+        status = data.get('status', foto['status'])
+        favorita = data.get('favoritada', bool(foto['favoritada']))
+        pacote, extra = selection_counts(conn, galeria_id)
+        if request.path.endswith('/toggle'):
+            if foto['status'] == 'nao_selecionada':
+                status = 'pacote' if pacote < galeria['limite_pacote'] else 'extra'
+            else:
+                status = 'nao_selecionada'
+        if not is_valid_status_foto(status) or not isinstance(favorita, bool):
+            return json_response({'error': 'Estado da foto inválido.'}, 400)
+        pacote += (status == 'pacote') - (foto['status'] == 'pacote')
+        extra += (status == 'extra') - (foto['status'] == 'extra')
+        if status != foto['status']:
+            validate_selection(galeria, pacote, extra)
+        conn.execute('UPDATE fotos SET status=?, favoritada=? WHERE id=? AND galeria_id=?',
+                     (status, int(favorita), foto_id, galeria_id))
+        if status != foto['status']:
+            sync_selection(conn, galeria_id, pacote, extra, 'Seleção em andamento')
+            conn.execute("UPDATE galerias SET status_galeria='Seleção em andamento' WHERE id=?", (galeria_id,))
+        conn.commit()
+        return json_response({'success': True, 'foto_id': foto_id, 'status': status,
+                              'favoritada': favorita, 'pacote': pacote, 'extra': extra})
 
-    cur.execute("SELECT selecao_bloqueada FROM galerias WHERE id = ?", (real_gal_id,))
-    grow = cur.fetchone()
-    if grow and grow['selecao_bloqueada']:
-        conn.close()
-        return json_response({'error': 'A seleção está bloqueada para análise pelo fotógrafo. Aguarde a liberação do estúdio caso precise realizar ajustes.'}, 403)
 
-    conn.execute("UPDATE fotos SET status = ? WHERE id = ? AND galeria_id = ?",
-                 (novo_status, foto_id, real_gal_id))
-    cur.execute("SELECT COUNT(*) FROM fotos WHERE galeria_id=? AND status='pacote'", (real_gal_id,))
-    pct = cur.fetchone()[0]
-    cur.execute("SELECT COUNT(*) FROM fotos WHERE galeria_id=? AND status='extra'", (real_gal_id,))
-    ext = cur.fetchone()[0]
-    cur.execute("""
-        UPDATE destinatarios 
-        SET fotos_pacote_count = ?, fotos_extras_count = ?,
-            status_convite = CASE WHEN status_convite = 'Seleção enviada' THEN 'Seleção enviada' ELSE 'Seleção em andamento' END
-        WHERE galeria_id = ?
-    """, (pct, ext, real_gal_id))
-    conn.commit()
-    conn.close()
-    return json_response({'success': True, 'foto_id': foto_id, 'status': novo_status,
-                          'pacote': pct, 'extra': ext})
+def selection_ids(value):
+    if not isinstance(value, list) or any(type(item) is not int or item <= 0 for item in value):
+        halt_json('Lista de fotos inválida.', 400)
+    return set(value)
+
+
+def finalize_selection(conn, galeria_id, galeria, pacote, extra, obs=''):
+    validate_selection(galeria, pacote, extra)
+    if pacote + extra == 0:
+        halt_json('Selecione pelo menos uma foto antes de enviar.', 400)
+    agora = datetime.now(STUDIO_TIMEZONE).isoformat()
+    descricao = f'Seleção enviada com {pacote} fotos do pacote e {extra} extras.'
+    if obs:
+        descricao += f' Observações do cliente: {obs}'
+    conn.execute("""
+        INSERT INTO atividades (galeria_id, data_hora, autor_tipo, titulo, descricao, dispositivo, tipo_badge)
+        VALUES (?, ?, 'Cliente', 'Seleção enviada ao fotógrafo', ?, 'Computador', 'Cliente')
+    """, (galeria_id, agora, descricao))
+    sync_selection(conn, galeria_id, pacote, extra, 'Seleção enviada')
+    conn.execute("UPDATE galerias SET status_galeria='Seleção enviada', selecao_bloqueada=1 WHERE id=?",
+                 (galeria_id,))
+    sync_download_release(conn, galeria_id)
 
 
 @app.post('/api/galeria/<galeria_id:int>/enviar-selecao')
 @rate_limit(20)
 def api_enviar_selecao(galeria_id):
-    conn = get_connection()
-    try:
-        real_gal_id = get_galeria_real_id(conn, galeria_id)
-        data = get_body() or {}
-        obs = sanitize_str(data.get('observacoes', ''), 500).strip()
-        pacote_ids = data.get('pacote_ids', [])
-        extra_ids = data.get('extra_ids', [])
-
-        cur = conn.cursor()
-
-        # Se o cliente enviou IDs explícitos de pacote/extra, sincroniza no banco
-        if pacote_ids:
-            for pid in pacote_ids:
-                try:
-                    cur.execute("UPDATE fotos SET status='pacote' WHERE id=? AND galeria_id=?", (int(pid), real_gal_id))
-                except Exception:
-                    pass
-        if extra_ids:
-            for eid in extra_ids:
-                try:
-                    cur.execute("UPDATE fotos SET status='extra' WHERE id=? AND galeria_id=?", (int(eid), real_gal_id))
-                except Exception:
-                    pass
-
-        cur.execute("SELECT COUNT(*) FROM fotos WHERE galeria_id=? AND status='pacote'", (real_gal_id,))
-        pct = cur.fetchone()[0]
-        cur.execute("SELECT COUNT(*) FROM fotos WHERE galeria_id=? AND status='extra'", (real_gal_id,))
-        ext = cur.fetchone()[0]
-        agora = datetime.now().strftime("%d OUT %Y %H:%M")
-
-        descricao_ativ = f"Seleção enviada com {pct} fotos do pacote e {ext} extras."
-        if obs:
-            descricao_ativ += f" Observações do cliente: {obs}"
-
-        try:
-            cur.execute("""
-            INSERT INTO atividades (galeria_id, data_hora, autor_tipo, titulo, descricao, dispositivo, tipo_badge)
-            VALUES (?, ?, 'Cliente', 'Seleção enviada ao fotógrafo', ?, 'Computador', 'Cliente')
-            """, (real_gal_id, agora, descricao_ativ))
-        except Exception as e_ativ:
-            print(f"[Atividades] Erro ao registrar atividade: {e_ativ}")
-
-        try:
-            cur.execute("""
-                UPDATE destinatarios 
-                SET status_convite = 'Seleção enviada', fotos_pacote_count = ?, fotos_extras_count = ?
-                WHERE galeria_id = ?
-            """, (pct, ext, real_gal_id))
-        except Exception:
-            pass
-
-        # Bloqueia a seleção e atualiza status da galeria
-        try:
-            cur.execute("""
-                UPDATE galerias 
-                SET status_galeria = 'Seleção enviada', selecao_bloqueada = 1 
-                WHERE id = ?
-            """, (real_gal_id,))
-        except Exception:
-            pass
-
+    data = get_body()
+    with closing(get_connection()) as conn:
+        galeria = editable_gallery(conn, galeria_id)
+        if 'pacote_ids' in data or 'extra_ids' in data:
+            pacote_ids = selection_ids(data.get('pacote_ids', []))
+            extra_ids = selection_ids(data.get('extra_ids', []))
+            rows = conn.execute('SELECT id, status FROM fotos WHERE galeria_id=?', (galeria_id,)).fetchall()
+            if pacote_ids & extra_ids or not (pacote_ids | extra_ids) <= {row['id'] for row in rows}:
+                return json_response({'error': 'A seleção contém fotos inválidas.'}, 400)
+            pacote, extra = len(pacote_ids), len(extra_ids)
+            validate_selection(galeria, pacote, extra)
+            for row in rows:
+                status = 'pacote' if row['id'] in pacote_ids else 'extra' if row['id'] in extra_ids else 'nao_selecionada'
+                if row['status'] != status:
+                    conn.execute('UPDATE fotos SET status=? WHERE id=? AND galeria_id=?',
+                                 (status, row['id'], galeria_id))
+        else:
+            pacote, extra = selection_counts(conn, galeria_id)
+        finalize_selection(conn, galeria_id, galeria, pacote, extra, sanitize_str(data.get('observacoes'), 500))
         conn.commit()
         return json_response({
-            'success': True,
-            'mensagem': f'Seleção enviada com sucesso! {pct} do pacote + {ext} extras.',
-            'pacote': pct,
-            'extra': ext,
-            'selecao_bloqueada': 1
+            'success': True, 'mensagem': 'Seleção enviada com sucesso!',
+            'pacote': pacote, 'extra': extra, 'selecao_bloqueada': 1
         })
-    finally:
-        conn.close()
+
 
 @app.put('/api/galeria/<galeria_id:int>/status')
 @rate_limit()
 def api_update_galeria_status(galeria_id):
     conn = get_connection()
     try:
-        real_gal_id = get_galeria_real_id(conn, galeria_id)
+        lock_galeria(conn)
+        if not conn.execute('SELECT id FROM galerias WHERE id=?', (galeria_id,)).fetchone():
+            return json_response({'error': 'Galeria não encontrada.'}, 404)
+        real_gal_id = galeria_id
         data = get_body() or {}
         novo_status = sanitize_str(data.get('status_galeria') or data.get('status', ''), 100).strip()
         bloqueado = data.get('selecao_bloqueada')
@@ -1636,6 +1612,7 @@ def api_update_galeria_status(galeria_id):
             WHERE id = ?
         """, (novo_status, bloqueado_val, real_gal_id))
 
+        sync_download_release(conn, real_gal_id)
         conn.commit()
         return json_response({
             'success': True,
@@ -1651,7 +1628,10 @@ def api_update_galeria_status(galeria_id):
 def api_liberar_ajustes_galeria(galeria_id):
     conn = get_connection()
     try:
-        real_gal_id = get_galeria_real_id(conn, galeria_id)
+        lock_galeria(conn)
+        if not conn.execute('SELECT id FROM galerias WHERE id=?', (galeria_id,)).fetchone():
+            return json_response({'error': 'Galeria não encontrada.'}, 404)
+        real_gal_id = galeria_id
         cur = conn.cursor()
         cur.execute("""
             UPDATE galerias 
@@ -1664,6 +1644,7 @@ def api_liberar_ajustes_galeria(galeria_id):
         INSERT INTO atividades (galeria_id, data_hora, autor_tipo, titulo, descricao, dispositivo, tipo_badge)
         VALUES (?, ?, 'Fotógrafo', 'Galeria liberada para ajustes', 'Fotógrafo liberou a galeria para o cliente fazer novos ajustes na seleção.', 'Painel', 'Admin')
         """, (real_gal_id, agora))
+        sync_download_release(conn, galeria_id)
         conn.commit()
         return json_response({'success': True, 'galeria_id': real_gal_id, 'status_galeria': 'Liberada para ajustes', 'selecao_bloqueada': 0})
     finally:
@@ -1674,7 +1655,10 @@ def api_liberar_ajustes_galeria(galeria_id):
 def api_bloquear_ajustes_galeria(galeria_id):
     conn = get_connection()
     try:
-        real_gal_id = get_galeria_real_id(conn, galeria_id)
+        lock_galeria(conn)
+        if not conn.execute('SELECT id FROM galerias WHERE id=?', (galeria_id,)).fetchone():
+            return json_response({'error': 'Galeria não encontrada.'}, 404)
+        real_gal_id = galeria_id
         cur = conn.cursor()
         cur.execute("""
             UPDATE galerias 
@@ -1687,6 +1671,7 @@ def api_bloquear_ajustes_galeria(galeria_id):
         INSERT INTO atividades (galeria_id, data_hora, autor_tipo, titulo, descricao, dispositivo, tipo_badge)
         VALUES (?, ?, 'Fotógrafo', 'Seleção bloqueada para análise', 'Fotógrafo bloqueou a seleção de fotos da galeria para análise.', 'Painel', 'Admin')
         """, (real_gal_id, agora))
+        sync_download_release(conn, galeria_id)
         conn.commit()
         return json_response({'success': True, 'galeria_id': real_gal_id, 'status_galeria': 'Seleção enviada', 'selecao_bloqueada': 1})
     finally:
@@ -1699,106 +1684,48 @@ def api_bloquear_ajustes_galeria(galeria_id):
 @app.get('/api/galeria/<galeria_id:int>/destinatarios')
 @rate_limit()
 def api_get_destinatarios(galeria_id):
-    conn = get_connection()
-    try:
-        real_gal_id = get_galeria_real_id(conn, galeria_id)
-        cur = conn.cursor()
+    with closing(get_connection()) as conn:
+        pacote, extra = selection_counts(conn, galeria_id)
+        rows = [dict(row) for row in conn.execute(
+            'SELECT * FROM destinatarios WHERE galeria_id=? ORDER BY id', (galeria_id,)
+        ).fetchall()]
+        for row in rows:
+            row.update(fotos_pacote_count=pacote, fotos_extras_count=extra)
+        return json_response(rows)
 
-        # Sincroniza fotos_pacote_count e fotos_extras_count com a contagem real
-        cur.execute("SELECT COUNT(*) FROM fotos WHERE galeria_id=? AND status='pacote'", (real_gal_id,))
-        pct = cur.fetchone()[0]
-        cur.execute("SELECT COUNT(*) FROM fotos WHERE galeria_id=? AND status='extra'", (real_gal_id,))
-        ext = cur.fetchone()[0]
-        if pct > 0 or ext > 0:
-            cur.execute("""
-                UPDATE destinatarios 
-                SET fotos_pacote_count = CASE WHEN fotos_pacote_count < ? THEN ? ELSE fotos_pacote_count END,
-                    fotos_extras_count = CASE WHEN fotos_extras_count < ? THEN ? ELSE fotos_extras_count END
-                WHERE galeria_id = ?
-            """, (pct, pct, ext, ext, real_gal_id))
-            conn.commit()
-
-        cur.execute("SELECT * FROM destinatarios WHERE galeria_id = ? ORDER BY id ASC", (real_gal_id,))
-        rows = [dict(r) for r in cur.fetchall()]
-    finally:
-        conn.close()
-    return json_response(rows)
 
 @app.post('/api/galeria/<galeria_id:int>/destinatarios')
 @rate_limit()
 def api_add_destinatario(galeria_id):
     data = get_body()
-    nome  = sanitize_str(data.get('nome', ''), 100).strip()
-    email = sanitize_str(data.get('email', ''), 150).strip().lower()
-    senha = str(data.get('senha', '')).strip() or '123456'
-    permissao = sanitize_str(data.get('permissao', 'Apenas visualizar'), 100)
-
-    if not nome or not email:
-        return json_response({'error': 'Nome e e-mail são obrigatórios'}, 400)
-    if not is_valid_email(email):
-        return json_response({'error': 'E-mail inválido. Digite um e-mail válido (ex: cliente@exemplo.com)'}, 400)
-
-    agora = datetime.now().strftime("%d out. %Y - %H:%M")
+    permissao = sanitize_str(data.get('permissao'), 100) or 'Pode selecionar fotos'
     conn = get_connection()
     try:
-        real_gal_id = get_galeria_real_id(conn, galeria_id)
-        cur = conn.cursor()
-
-        # Verifica se destinatário já existe para esta galeria
-        cur.execute("SELECT id FROM destinatarios WHERE galeria_id = ? AND LOWER(email) = ?", (real_gal_id, email))
-        dest_existente = cur.fetchone()
-        if dest_existente:
-            novo_id = dest_existente['id']
-            cur.execute("""
-            UPDATE destinatarios SET nome = ?, permissao = ? WHERE id = ?
-            """, (nome, permissao, novo_id))
+        if not conn.execute('SELECT id FROM galerias WHERE id = ?', (galeria_id,)).fetchone():
+            return json_response({'error': 'Galeria não encontrada.'}, 404)
+        if data.get('cliente_id'):
+            cliente = get_cliente(conn, data['cliente_id'])
+            if not cliente:
+                return json_response({'error': 'Cliente não encontrado.'}, 404)
         else:
-            cur.execute("""
-            INSERT INTO destinatarios (galeria_id, nome, email, permissao, principal, status_convite, data_convite, ultimo_acesso, total_acessos)
-            VALUES (?, ?, ?, ?, 0, 'Convite preparado', ?, 'Aguardando acesso', 0)
-            """, (real_gal_id, nome, email, permissao, agora))
-            novo_id = cur.lastrowid
-
-        # Cria ou atualiza conta do cliente em 'usuarios' para login imediato com a senha definida
-        cur.execute("SELECT id FROM usuarios WHERE LOWER(email) = ? OR LOWER(login) = ?", (email, email))
-        user_row = cur.fetchone()
-        if not user_row:
-            cur.execute("""
-            INSERT INTO usuarios (tipo, nome, email, login, senha_hash, avatar, ativo)
-            VALUES ('cliente', ?, ?, ?, ?, 'CL', 1)
-            """, (nome, email, email, hash_senha(senha)))
-        else:
-            cur.execute("""
-            UPDATE usuarios SET ativo=1, nome=?, senha_hash=? WHERE id=?
-            """, (nome, hash_senha(senha), user_row['id']))
-
-        # Registra atividade
-        try:
-            cur.execute("""
-            INSERT INTO atividades (galeria_id, data_hora, autor_tipo, titulo, descricao, dispositivo, tipo_badge)
-            VALUES (?, ?, 'Fotógrafo', 'Novo convite preparado', ?, 'Computador', 'Fotógrafo')
-            """, (real_gal_id, agora, f"Convite registrado para {nome} ({email})."))
-        except Exception:
-            pass
-
+            email = sanitize_str(data.get('email'), 150).lower()
+            cliente = conn.execute(f"SELECT {CLIENT_FIELDS} FROM usuarios WHERE tipo='cliente' AND LOWER(email)=?",
+                                   (email,)).fetchone()
+            if not cliente:
+                cliente = save_cliente(conn, data)
+        destino = link_cliente(conn, galeria_id, cliente, permissao)
         conn.commit()
+        return json_response({'success': True, 'id': destino, 'cliente_id': cliente['id'],
+                              'nome': cliente['nome'], 'email': cliente['email']}, 201)
     finally:
         conn.close()
 
-    return json_response({
-        'success': True,
-        'id': novo_id,
-        'nome': nome,
-        'email': email,
-        'senha': senha,
-        'mensagem': f'Cliente "{nome}" adicionado com sucesso!'
-    })
 
 @app.delete('/api/galeria/<galeria_id:int>/destinatarios/<dest_id:int>')
 @rate_limit()
 def api_delete_destinatario(galeria_id, dest_id):
     conn = get_connection()
-    real_gal_id = get_galeria_real_id(conn, galeria_id)
+    real_gal_id = galeria_id
     conn.execute("DELETE FROM destinatarios WHERE id = ? AND galeria_id = ?", (dest_id, real_gal_id))
     conn.commit()
     conn.close()
@@ -1812,7 +1739,7 @@ def api_delete_destinatario(galeria_id, dest_id):
 @rate_limit()
 def api_get_atividades(galeria_id):
     conn = get_connection()
-    real_gal_id = get_galeria_real_id(conn, galeria_id)
+    real_gal_id = galeria_id
     cur = conn.cursor()
     cur.execute("SELECT * FROM atividades WHERE galeria_id = ? ORDER BY id DESC LIMIT 50", (real_gal_id,))
     rows = [dict(r) for r in cur.fetchall()]
@@ -1829,7 +1756,7 @@ def api_add_atividade(galeria_id):
     agora = datetime.now().strftime("%d %b %Y %H:%M")
     conn = get_connection()
     try:
-        real_gal_id = get_galeria_real_id(conn, galeria_id)
+        real_gal_id = galeria_id
         cur = conn.cursor()
         cur.execute("""
         INSERT INTO atividades (galeria_id, data_hora, autor_tipo, titulo, descricao, dispositivo, tipo_badge)
@@ -1966,38 +1893,40 @@ def api_get_site_fotos():
 @app.post('/api/upload')
 @rate_limit(120)
 def api_upload_file():
-    """Recebe uma imagem em base64 e salva no diretório uploads/"""
-    data = get_body()
-    img_data = data.get('image')
-    orig_name = sanitize_str(data.get('filename', 'foto.jpg'), 150)
-    if not img_data:
-        return json_response({'error': 'Nenhuma imagem enviada'}, 400)
-    
-    ext = os.path.splitext(orig_name)[1].lower()
-    if ext not in ('.jpg', '.jpeg', '.png', '.webp', '.gif'):
-        ext = '.jpg'
-    
+    if request.content_type.startswith('multipart/form-data'):
+        upload = request.files.get('file') or request.files.get('arquivo')
+        if not upload:
+            return json_response({'error': 'Nenhuma imagem enviada.'}, 400)
+        content = upload.file.read(MAX_PHOTO_BYTES + 1)
+        orig_name = upload.filename
+    else:
+        data = get_body()
+        content = decode_image(data.get('image') or data.get('arquivo'))
+        orig_name = sanitize_str(data.get('filename'), 150) or 'foto'
+    url = store_site_image(content, 'site')
+    return json_response({'success': True, 'url': url, 'filename': url.rsplit('/', 1)[-1],
+                          'original_name': orig_name, 'tamanho': len(content)}, 201)
+
+
+def decode_image(value):
+    if not isinstance(value, str) or len(value) > (MAX_PHOTO_BYTES * 4 // 3) + 100:
+        halt_json('Envie uma imagem válida de até 20 MB.', 400)
     try:
-        if ',' in img_data:
-            _, b64 = img_data.split(',', 1)
-        else:
-            b64 = img_data
-        file_bytes = base64.b64decode(b64)
-    except Exception as e:
-        return json_response({'error': f'Base64 inválido: {str(e)}'}, 400)
-    
-    base_clean = re.sub(r'[^a-zA-Z0-9_\-]', '_', os.path.splitext(orig_name)[0]) or 'foto'
-    timestamp = int(time.time() * 1000)
-    nome_final = f"{base_clean}_{timestamp % 1000000}{ext}"
-    
-    rel_url = salvar_imagem_upload(file_bytes, nome_final)
-    return json_response({
-        'success': True,
-        'url': rel_url,
-        'filename': nome_final,
-        'original_name': orig_name,
-        'tamanho': len(file_bytes)
-    })
+        return base64.b64decode(value.split(',', 1)[-1], validate=True)
+    except ValueError:
+        halt_json('Imagem inválida.', 400)
+
+
+def store_site_image(content, prefix):
+    ext = next((ext for ext in ('.png', '.jpg', '.webp', '.gif') if photo_is_valid(content, ext)), None)
+    if not ext:
+        halt_json('Use uma imagem JPG, PNG, WebP ou GIF de até 20 MB.', 400)
+    return salvar_imagem_upload(content, f'{prefix}_{uuid.uuid4().hex}{ext}')
+
+
+def is_public_asset(value):
+    return value.startswith(('https://', 'assets/', '/assets/', '/uploads/', 'uploads/')) and '..' not in value
+
 
 @app.post('/api/site/fotos')
 @rate_limit(40)
@@ -2008,26 +1937,10 @@ def api_add_site_foto():
     arquivo        = sanitize_str(data.get('arquivo', ''), 300)
     descricao      = sanitize_str(data.get('descricao', ''), 500)
 
-    # Se veio imagem base64 diretamente, salva em uploads/
-    img_b64 = data.get('image')
-    if img_b64:
-        try:
-            if ',' in img_b64:
-                _, b64 = img_b64.split(',', 1)
-            else:
-                b64 = img_b64
-            file_bytes = base64.b64decode(b64)
-            fname = f"site_carrossel_{int(time.time() * 1000) % 10000000}.jpg"
-            arquivo = salvar_imagem_upload(file_bytes, fname)
-        except Exception as e:
-            pass
-
-    if not arquivo:
-        arquivo = 'assets/logo/logo.png'
-
-    # Segurança: valida que o arquivo é um caminho relativo seguro (sem path traversal)
-    if '..' in arquivo or arquivo.startswith('/') or arquivo.startswith('\\'):
-        return json_response({'error': 'Caminho de arquivo inválido'}, 400)
+    if data.get('image'):
+        arquivo = store_site_image(decode_image(data['image']), 'portfolio')
+    if not is_public_asset(arquivo):
+        return json_response({'error': 'Selecione uma imagem válida para o portfólio.'}, 400)
 
     conn = get_connection()
     cur = conn.cursor()
@@ -2059,19 +1972,10 @@ def api_update_site_foto(foto_id):
     categoria_nome = sanitize_str(data.get('categoria_nome', ''), 80)
     arquivo = sanitize_str(data.get('arquivo', ''), 300)
     
-    # Se enviou nova imagem em base64, salva no uploads/
-    img_b64 = data.get('image')
-    if img_b64:
-        try:
-            if ',' in img_b64:
-                _, b64 = img_b64.split(',', 1)
-            else:
-                b64 = img_b64
-            file_bytes = base64.b64decode(b64)
-            fname = f"site_foto_{foto_id}_{int(time.time() * 1000) % 10000000}.jpg"
-            arquivo = salvar_imagem_upload(file_bytes, fname)
-        except Exception as e:
-            pass
+    if data.get('image'):
+        arquivo = store_site_image(decode_image(data['image']), 'portfolio')
+    if arquivo and not is_public_asset(arquivo):
+        return json_response({'error': 'Selecione uma imagem válida para o portfólio.'}, 400)
 
     conn = get_connection()
     cur = conn.cursor()
@@ -2089,109 +1993,40 @@ def api_update_site_foto(foto_id):
 @app.post('/api/site/logo')
 @rate_limit(20)
 def api_update_site_logo():
-    """Permite alterar a Logo Oficial do estúdio através do painel de administração"""
-    data = get_body()
-    img_data = data.get('image')
-    if not img_data:
-        return json_response({'error': 'Nenhuma imagem enviada'}, 400)
-    try:
-        if ',' in img_data:
-            _, img_base64 = img_data.split(',', 1)
-        else:
-            img_base64 = img_data
-        file_bytes = base64.b64decode(img_base64)
-        
-        # 1. Tenta atualizar o arquivo local em assets/logo/logo.png
-        try:
-            logo_path = os.path.join(BASE_DIR, 'assets', 'logo', 'logo.png')
-            os.makedirs(os.path.dirname(logo_path), exist_ok=True)
-            with open(logo_path, 'wb') as f:
-                f.write(file_bytes)
-        except Exception as e_local:
-            print(f"[Logo] Aviso ao salvar logo em assets: {e_local}")
+    return save_site_image('logo_url', 'logo')
 
-        # 2. Salva via salvar_imagem_upload (suporta Supabase Storage, Vercel Data URI e uploads/ local)
-        url = salvar_imagem_upload(file_bytes, 'logo.png')
-        if '?' not in url and not url.startswith('data:'):
-            url += f"?v={int(time.time())}"
 
-        # 3. Salva a URL no banco de dados site_textos
-        update_site_textos({'logo_url': url})
+def save_site_image(field, prefix):
+    url = store_site_image(decode_image(get_body().get('image')), prefix)
+    update_site_textos({field: url})
+    return json_response({'success': True, 'url': url})
 
-        return json_response({'success': True, 'url': url})
-    except Exception as e:
-        return json_response({'error': f'Falha ao atualizar logo: {str(e)}'}, 500)
 
 @app.get('/api/site/logo-info')
 @rate_limit()
 def api_get_site_logo_info():
-    """Retorna a URL atualizada do logotipo oficial do estúdio."""
-    conn = get_connection()
-    cur = conn.cursor()
-    cur.execute("SELECT valor FROM site_textos WHERE chave = 'logo_url'")
-    row = cur.fetchone()
-    conn.close()
-    if row and row['valor']:
-        return json_response({'url': row['valor']})
-    return json_response({'url': f'assets/logo/logo.png?v={int(time.time())}'})
+    return json_response({'url': get_site_textos().get('logo_url') or '/assets/logo/logo.png'})
+
 
 @app.get('/api/site/logo')
 def api_get_site_logo():
-    """Serve a Logo Oficial do estúdio."""
-    conn = get_connection()
-    cur = conn.cursor()
-    cur.execute("SELECT valor FROM site_textos WHERE chave = 'logo_url'")
-    row = cur.fetchone()
-    conn.close()
-    if row and row['valor']:
-        url = row['valor']
-        if url.startswith('http://') or url.startswith('https://'):
-            from bottle import redirect
-            return redirect(url)
-    logo_path = os.path.join(BASE_DIR, 'assets', 'logo', 'logo.png')
-    if os.path.exists(logo_path):
-        response.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate'
-        return static_file('logo.png', root=os.path.join(BASE_DIR, 'assets', 'logo'))
-    abort(404, 'Logo não encontrada')
+    from bottle import redirect
+
+    url = get_site_textos().get('logo_url') or '/assets/logo/logo.png'
+    redirect(url if is_public_asset(url) else '/assets/logo/logo.png')
+
 
 @app.post('/api/site/login-foto')
 @rate_limit(20)
 def api_update_site_login_foto():
-    """Permite alterar a foto de destaque das telas de login através do painel de administração"""
-    data = get_body()
-    img_data = data.get('image')
-    if not img_data:
-        return json_response({'error': 'Nenhuma imagem enviada'}, 400)
-    try:
-        if ',' in img_data:
-            _, img_base64 = img_data.split(',', 1)
-        else:
-            img_base64 = img_data
-        file_bytes = base64.b64decode(img_base64)
-        url = salvar_imagem_upload(file_bytes, 'login_hero.jpg')
-        if '?' not in url and not url.startswith('data:'):
-            url += f"?v={int(time.time())}"
-        
-        # Salva no banco de dados site_textos
-        update_site_textos({'foto_login': url})
+    return save_site_image('foto_login', 'login')
 
-        return json_response({'success': True, 'url': url})
-    except Exception as e:
-        return json_response({'error': f'Falha ao atualizar foto de login: {str(e)}'}, 500)
 
 @app.get('/api/site/login-foto')
 @rate_limit()
 def api_get_site_login_foto():
-    conn = get_connection()
-    cur = conn.cursor()
-    cur.execute("SELECT valor FROM site_textos WHERE chave = 'foto_login'")
-    row = cur.fetchone()
-    conn.close()
-    url = row['valor'] if row else 'uploads/login_hero.jpg'
-    # Evita retornar placeholders corrompidos ou pixels de testes antigos
-    if url and url.startswith('data:image/') and len(url) < 200:
-        url = 'uploads/login_hero.jpg'
-    return json_response({'url': url})
+    return json_response({'url': get_site_textos().get('foto_login') or ''})
+
 
 @app.get('/api/site/marca-dagua')
 @rate_limit()
@@ -2201,7 +2036,7 @@ def api_get_site_marca_dagua():
     try:
         cur = conn.cursor()
         cur.execute("SELECT chave, valor FROM site_textos WHERE chave IN ('marca_posicao', 'marca_tamanho', 'marca_opacidade')")
-        rows = dict(cur.fetchall())
+        rows = {row['chave']: row['valor'] for row in cur.fetchall()}
     except Exception:
         rows = {}
     finally:
@@ -2314,30 +2149,19 @@ def api_add_site_pacote():
     data = get_body()
     titulo    = sanitize_str(data.get('titulo', ''), 150)
     descricao = sanitize_str(data.get('descricao', ''), 500)
-    imagem    = sanitize_str(data.get('imagem', 'assets/logo/logo.png'), 300)
-    valor     = sanitize_str(data.get('valor', 'Consultar valores'), 100)
-
-    # Suporte a upload de imagem do computador em base64 (via 'image' ou 'imagem')
-    img_b64 = data.get('image')
-    if not img_b64 and isinstance(data.get('imagem'), str) and data.get('imagem', '').startswith('data:image'):
-        img_b64 = data.get('imagem')
-    if img_b64:
-        try:
-            if ',' in img_b64:
-                _, b64 = img_b64.split(',', 1)
-            else:
-                b64 = img_b64
-            file_bytes = base64.b64decode(b64)
-            t_stamp = int(time.time() * 1000) % 10000000
-            fname = f"pacote_{t_stamp}.jpg"
-            imagem = salvar_imagem_upload(file_bytes, fname)
-        except Exception:
-            pass
-
+    imagem = sanitize_str(data.get('imagem'), 500)
+    valor = sanitize_str(data.get('valor') or data.get('preco'), 100) or 'Consultar valores'
     if not titulo:
-        return json_response({'error': 'Título do pacote é obrigatório'}, 400)
-    if '..' in imagem:
-        imagem = 'assets/logo/logo.png'
+        return json_response({'error': 'Título do pacote é obrigatório.'}, 400)
+    img_b64 = data.get('image')
+    if not img_b64 and imagem.startswith('data:image/'):
+        img_b64 = data['imagem']
+    if img_b64:
+        imagem = store_site_image(decode_image(img_b64), 'pacote')
+    if not imagem:
+        imagem = '/assets/logo/logo.png'
+    if not is_public_asset(imagem):
+        return json_response({'error': 'Imagem do pacote inválida.'}, 400)
 
     conn = get_connection()
     try:
@@ -2538,175 +2362,95 @@ def api_test_error_log():
 # 8.5 MÓDULO 2: PORTAL MULTI-GALERIA (VERCEL / SUPABASE / SQLITE)
 # ==============================================================================
 
+def portal_albums(conn, user):
+    scope = gallery_scope(conn, user)
+    if not scope and user['tipo'] not in ('admin', 'fotografo'):
+        return []
+    where = ''
+    params = []
+    if scope:
+        where = 'WHERE g.id IN (' + ','.join('?' for _ in scope) + ')'
+        params = [galeria['id'] for galeria in scope]
+    albums = [dict(row) for row in conn.execute(f"""
+        SELECT g.id, g.nome AS title, g.foto_capa AS cover_image_url, g.data_trabalho AS event_date,
+               g.limite_pacote AS max_photos_included,
+               CASE WHEN g.selecao_bloqueada = 1 THEN 'concluido' ELSE 'em_selecao' END AS status,
+               (SELECT COUNT(*) FROM fotos f WHERE f.galeria_id=g.id) AS total_photos,
+               (SELECT COUNT(*) FROM fotos f WHERE f.galeria_id=g.id
+                AND f.status IN ('pacote', 'extra')) AS selected_photos
+        FROM galerias g {where} ORDER BY g.id DESC
+    """, params).fetchall()]
+    return resolve_assets(albums, 'cover_image_url')
+
+
 @app.get('/api/portal/<token>')
 @rate_limit()
 def api_get_portal_client(token):
-    """Retorna dados do cliente e todos os seus álbuns disponíveis para seleção."""
-    token = token.strip()
-    conn = get_connection()
-    try:
-        cur = conn.cursor()
-        # Busca destinatário pelo e-mail ou nome
-        cur.execute("SELECT id, galeria_id, nome, email FROM destinatarios WHERE email = ? OR id = ? LIMIT 1", (token, int(token) if token.isdigit() else -1))
-        dest = cur.fetchone()
+    user = session_user()
+    with closing(get_connection()) as conn:
+        return json_response({'client': {'id': user['id'], 'name': user['nome'], 'access_token': token},
+                              'albums': portal_albums(conn, user)})
 
-        if dest:
-            dest_dict = dict(dest)
-            client_name = dest_dict.get('nome') or 'Cliente'
-            client_email = dest_dict.get('email') or token
-            # Busca todas as galerias onde este cliente é destinatário
-            cur.execute("""
-                SELECT g.id, g.nome AS title, g.foto_capa AS cover_image_url, g.data_trabalho AS event_date,
-                       g.status_galeria, g.limite_pacote AS max_photos_included, g.criado_em
-                FROM galerias g
-                JOIN destinatarios d ON d.galeria_id = g.id
-                WHERE d.email = ? OR d.nome = ?
-                ORDER BY g.id DESC
-            """, (client_email, client_name))
-            gals = [dict(r) for r in cur.fetchall()]
-        else:
-            # Fallback demonstrativo: retorna as galerias ativas
-            client_name = "Cliente"
-            client_email = token
-            cur.execute("""
-                SELECT id, nome AS title, foto_capa AS cover_image_url, data_trabalho AS event_date,
-                       status_galeria, limite_pacote AS max_photos_included, criado_em
-                FROM galerias
-                ORDER BY id DESC LIMIT 10
-            """)
-            gals = [dict(r) for r in cur.fetchall()]
-
-        # Para cada galeria, calcula total de fotos e fotos selecionadas
-        albums = []
-        for g in gals:
-            gid = g['id']
-            cur.execute("SELECT COUNT(*) AS total FROM fotos WHERE galeria_id = ?", (gid,))
-            total_f = cur.fetchone()['total']
-            cur.execute("SELECT COUNT(*) AS sel FROM fotos WHERE galeria_id = ? AND status IN ('pacote', 'extra')", (gid,))
-            sel_f = cur.fetchone()['sel']
-
-            status_clean = 'concluido' if g.get('status_galeria') == 'Concluído' else 'em_selecao'
-
-            albums.append({
-                'id': gid,
-                'title': g.get('title') or f"Ensaio #{gid}",
-                'cover_image_url': g.get('cover_image_url') or 'assets/logo/logo.png',
-                'event_date': g.get('event_date') or '',
-                'status': status_clean,
-                'max_photos_included': g.get('max_photos_included') or 20,
-                'total_photos': total_f,
-                'selected_photos': sel_f
-            })
-
-        return json_response({
-            'client': {
-                'id': 1,
-                'name': client_name,
-                'email': client_email,
-                'access_token': token
-            },
-            'albums': albums
-        })
-    finally:
-        conn.close()
 
 @app.get('/api/portal/<token>/album/<album_id:int>')
 @rate_limit()
 def api_get_portal_album_photos(token, album_id):
-    """Retorna fotos completas da galeria para o portal do cliente."""
-    conn = get_connection()
-    try:
-        cur = conn.cursor()
-        cur.execute("SELECT * FROM galerias WHERE id = ?", (album_id,))
-        gal = cur.fetchone()
-        if not gal:
-            response.status = 404
-            return json_response({'error': 'Ensaio não encontrado.'})
+    require_gallery(album_id)
+    user = session_user()
+    with closing(get_connection()) as conn:
+        albums = portal_albums(conn, user)
+        album = next((row for row in albums if row['id'] == album_id), None)
+        if not album:
+            return json_response({'error': 'Ensaio não encontrado.'}, 404)
+        rows = resolve_assets([dict(row) for row in conn.execute("""
+            SELECT id, galeria_id, numero, titulo, arquivo, status, ordem FROM fotos
+            WHERE galeria_id=? ORDER BY ordem, id
+        """, (album_id,)).fetchall()], 'arquivo')
+        photos = [{
+            'id': row['id'], 'album_id': album_id, 'original_name': row['titulo'] or row['numero'],
+            'thumb_url': row['arquivo'], 'preview_url': row['arquivo'],
+            'is_selected': row['status'] in ('pacote', 'extra'), 'display_order': row['ordem']
+        } for row in rows]
+        return json_response({'client': {'id': user['id'], 'name': user['nome']}, 'album': album,
+                              'other_albums': [row for row in albums if row['id'] != album_id], 'photos': photos})
 
-        gal_dict = dict(gal)
-
-        # Busca outras galerias para o switcher rápido
-        cur.execute("SELECT id, nome AS title, status_galeria FROM galerias ORDER BY id DESC LIMIT 8")
-        other_raw = [dict(r) for r in cur.fetchall()]
-        other_albums = [{
-            'id': r['id'],
-            'title': r.get('title') or f"Ensaio #{r['id']}",
-            'status': 'concluido' if r.get('status_galeria') == 'Concluído' else 'em_selecao'
-        } for r in other_raw]
-
-        # Busca todas as fotos da galeria ordenadas deterministamente sem LIMIT
-        cur.execute("""
-            SELECT id, galeria_id, numero, titulo AS original_name, arquivo, status, ordem
-            FROM fotos
-            WHERE galeria_id = ?
-            ORDER BY ordem ASC, id ASC
-        """, (album_id,))
-        rows = [dict(r) for r in cur.fetchall()]
-
-        photos = []
-        for r in rows:
-            is_sel = r.get('status') in ('pacote', 'extra')
-            img_url = r.get('arquivo', '')
-            photos.append({
-                'id': r['id'],
-                'album_id': r['galeria_id'],
-                'original_name': r.get('original_name') or r.get('numero') or f"Foto {r['id']}",
-                'thumb_url': img_url,
-                'preview_url': img_url,
-                'is_selected': is_sel,
-                'display_order': r.get('ordem') or r['id']
-            })
-
-        return json_response({
-            'client': {'id': 1, 'name': 'Cliente', 'email': token},
-            'album': {
-                'id': gal_dict['id'],
-                'title': gal_dict.get('nome') or 'Ensaio',
-                'cover_image_url': gal_dict.get('foto_capa'),
-                'event_date': gal_dict.get('data_trabalho'),
-                'max_photos_included': gal_dict.get('limite_pacote') or 20,
-                'status': 'concluido' if gal_dict.get('status_galeria') == 'Concluído' else 'em_selecao'
-            },
-            'other_albums': other_albums,
-            'photos': photos
-        })
-    finally:
-        conn.close()
 
 @app.post('/api/portal/<token>/album/<album_id:int>/select')
 @rate_limit()
 def api_post_portal_select(token, album_id):
-    """Salva a seleção de fotos do cliente na galeria."""
+    require_gallery(album_id)
     data = get_body()
-    conn = get_connection()
-    try:
-        cur = conn.cursor()
-        photo_id = data.get('photo_id')
-        is_sel = data.get('is_selected')
-
-        if photo_id is not None:
-            new_status = 'pacote' if is_sel else 'nao_selecionada'
-            cur.execute("UPDATE fotos SET status = ? WHERE id = ? AND galeria_id = ?", (new_status, int(photo_id), album_id))
-            conn.commit()
-        elif 'selected_ids' in data:
-            sel_ids = set(data.get('selected_ids', []))
-            cur.execute("UPDATE fotos SET status = 'nao_selecionada' WHERE galeria_id = ?", (album_id,))
-            for pid in sel_ids:
-                cur.execute("UPDATE fotos SET status = 'pacote' WHERE id = ? AND galeria_id = ?", (int(pid), album_id))
-            conn.commit()
-
+    if 'photo_id' in data:
+        if type(data['photo_id']) is not int or not isinstance(data.get('is_selected'), bool):
+            return json_response({'error': 'Foto inválida.'}, 400)
+    with closing(get_connection()) as conn:
+        galeria = editable_gallery(conn, album_id)
+        rows = [dict(row) for row in conn.execute('SELECT id, status FROM fotos WHERE galeria_id=?', (album_id,)).fetchall()]
+        fotos = {row['id']: row['status'] for row in rows}
+        if 'selected_ids' in data:
+            selected = selection_ids(data['selected_ids'])
+            if not selected <= fotos.keys():
+                return json_response({'error': 'A seleção contém fotos inválidas.'}, 400)
+            fotos = {foto_id: ('extra' if fotos[foto_id] == 'extra' else 'pacote') if foto_id in selected
+                     else 'nao_selecionada' for foto_id in fotos}
+        elif 'photo_id' in data:
+            if data['photo_id'] not in fotos:
+                return json_response({'error': 'Foto não encontrada.'}, 404)
+            fotos[data['photo_id']] = 'pacote' if data['is_selected'] else 'nao_selecionada'
+        pacote = sum(status == 'pacote' for status in fotos.values())
+        extra = sum(status == 'extra' for status in fotos.values())
+        validate_selection(galeria, pacote, extra)
+        for row in rows:
+            if row['status'] != fotos[row['id']]:
+                conn.execute('UPDATE fotos SET status=? WHERE id=? AND galeria_id=?', (fotos[row['id']], row['id'], album_id))
         if data.get('finalize'):
-            cur.execute("UPDATE galerias SET status_galeria = 'Concluído' WHERE id = ?", (album_id,))
-            conn.commit()
+            finalize_selection(conn, album_id, galeria, pacote, extra)
+        else:
+            sync_selection(conn, album_id, pacote, extra, 'Seleção em andamento')
+        conn.commit()
+        return json_response({'success': True, 'selected_photos': pacote + extra})
 
-        cur.execute("SELECT COUNT(*) AS sel FROM fotos WHERE galeria_id = ? AND status IN ('pacote', 'extra')", (album_id,))
-        count = cur.fetchone()['sel']
 
-        return json_response({'success': True, 'selected_photos': count})
-    finally:
-        conn.close()
-
-# ── Rotas do Portal de Clientes (HTML) ──
 @app.route('/portal/<token>')
 @app.route('/portal/<token>/')
 def serve_portal_entry(token):
@@ -2749,7 +2493,7 @@ def serve_favicon():
         return static_file('favicon.ico', root=BASE_DIR, mimetype='image/x-icon')
     return static_file('logo.png', root=os.path.join(BASE_DIR, 'assets', 'logo'), mimetype='image/png')
 
-@app.route('/<filepath:path>')
+@app.route('/<filepath:re:(?!api(?:/|$)).+>')
 def serve_static(filepath):
     # Se a requisição for para /api/ e chegou aqui, a rota da API não existe -> 404
     if filepath.startswith('api/'):
@@ -2788,67 +2532,33 @@ def serve_static(filepath):
     return static_file(filepath, root=BASE_DIR)
 
 @app.error(403)
-def error_handler_403(err):
-    p = request.path if hasattr(request, 'path') else ''
-    if p.startswith('/api/'):
-        response.content_type = 'application/json; charset=utf-8'
-        return json.dumps({'error': 'Acesso negado', 'status': 403, 'path': p}, ensure_ascii=False)
-    response.content_type = 'text/html; charset=utf-8'
-    return """<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-  <meta charset="UTF-8">
-  <title>Acesso Negado | Casa da Foto Studio</title>
-  <link rel="stylesheet" href="/styles.css?v=luxo4">
-</head>
-<body style="background: #251710; color: #FAF5EE; display: flex; align-items: center; justify-content: center; min-height: 100vh; text-align: center; font-family: sans-serif; padding: 2rem;">
-  <div>
-    <h1 style="font-size: 3rem; color: #C59B6D; margin-bottom: 0.5rem;">403</h1>
-    <h2 style="font-size: 1.5rem; margin-bottom: 1rem;">Acesso Negado</h2>
-    <p style="color: #D8CAB9; margin-bottom: 2rem;">Você não possui permissão para acessar este recurso.</p>
-    <a href="/index.html" style="background: #8C5F35; color: #FFF; padding: 0.75rem 1.75rem; border-radius: 9999px; text-decoration: none; font-weight: 700;">← Voltar ao Início</a>
-  </div>
-</body>
-</html>"""
-
 @app.error(404)
-def error_handler_404(err):
-    p = request.path if hasattr(request, 'path') else ''
-    if p.startswith('/api/'):
-        response.content_type = 'application/json; charset=utf-8'
-        return json.dumps({'error': 'Recurso não encontrado', 'status': 404, 'path': p}, ensure_ascii=False)
-    response.content_type = 'text/html; charset=utf-8'
-    return """<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-  <meta charset="UTF-8">
-  <title>Página Não Encontrada | Casa da Foto Studio</title>
-  <link rel="stylesheet" href="/styles.css?v=luxo4">
-</head>
-<body style="background: #251710; color: #FAF5EE; display: flex; align-items: center; justify-content: center; min-height: 100vh; text-align: center; font-family: sans-serif; padding: 2rem;">
-  <div>
-    <h1 style="font-size: 3rem; color: #C59B6D; margin-bottom: 0.5rem;">404</h1>
-    <h2 style="font-size: 1.5rem; margin-bottom: 1rem;">Página Não Encontrada</h2>
-    <p style="color: #D8CAB9; margin-bottom: 2rem;">O endereço solicitado não existe ou foi movido.</p>
-    <a href="/index.html" style="background: #8C5F35; color: #FFF; padding: 0.75rem 1.75rem; border-radius: 9999px; text-decoration: none; font-weight: 700;">← Voltar ao Início</a>
-  </div>
-</body>
-</html>"""
+@app.error(405)
+def client_http_error(err):
+    messages = {403: 'Acesso negado.', 404: 'Recurso não encontrado.', 405: 'Método não permitido.'}
+    return json_response({'error': messages[err.status_code]}, err.status_code)
+
 
 @app.error(500)
 def error_handler_500(err):
-    origem = 'backend'
-    mensagem = str(err.exception) if hasattr(err, 'exception') and err.exception else 'Erro interno do servidor 500'
-    detalhe = str(err.traceback) if hasattr(err, 'traceback') and err.traceback else ''
-    log_error(origem, mensagem, detalhe, request.path if hasattr(request, 'path') else '')
-    response.content_type = 'application/json; charset=utf-8'
-    return json.dumps({'error': 'Ocorreu um erro interno no servidor', 'mensagem': mensagem, 'status': 500})
+    error = err.exception
+    if getattr(error, 'code', None) in ('40001', '23505') or getattr(error, 'pgcode', None) in ('40001', '23505'):
+        return json_response({'error': 'Os dados foram alterados. Atualize a página e tente novamente.'}, 409)
+    if isinstance(error, sqlite3.IntegrityError):
+        return json_response({'error': 'Os dados conflitam com um registro existente.'}, 409)
+    if isinstance(error, SupabaseError):
+        return json_response({'error': 'O serviço de dados está indisponível.'}, 503)
+    log_error('backend', str(error or 'Erro interno'), str(err.traceback or ''), request.path)
+    return json_response({'error': 'Ocorreu um erro interno no servidor.'}, 500)
 
-# ==============================================================================
-# 10. INICIALIZAÇÃO
-# ==============================================================================
 
 if __name__ == '__main__':
+    from socketserver import ThreadingMixIn
+    from wsgiref.simple_server import WSGIServer
+
+    class LocalServer(ThreadingMixIn, WSGIServer):
+        daemon_threads = True
+
     port = int(os.environ.get('PORT', 8082))
     host = os.environ.get('HOST', '127.0.0.1')  # Só localhost por padrão (mais seguro)
 
@@ -2856,7 +2566,6 @@ if __name__ == '__main__':
     print(" CASA DA FOTO STUDIO - Servidor com Seguranca Completa")
     print("=" * 65)
     print(f"  URL:          http://{host}:{port}/")
-    print(f"  Banco:        {os.path.join(BASE_DIR, 'banco.db')}")
     print(f"  Rate Limit:   {RATE_LIMIT_GERAL} req/min (auth: {RATE_LIMIT_AUTH}/min)")
     print(f"  Debug:        {'ATIVADO [ATENCAO]' if DEBUG else 'Desativado [OK]'}")
     print(f"  Bcrypt:       Ativado [OK]")
@@ -2865,4 +2574,4 @@ if __name__ == '__main__':
     print("=" * 65)
 
 
-    run(app, host=host, port=port, debug=DEBUG, quiet=not DEBUG)
+    run(app, host=host, port=port, debug=DEBUG, quiet=not DEBUG, server_class=LocalServer)

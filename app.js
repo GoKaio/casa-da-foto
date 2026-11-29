@@ -14,7 +14,7 @@ window.addEventListener('error', function(event) {
       body: JSON.stringify({
         mensagem: errorMsg,
         detalhe: detail,
-        rota: window.location.pathname + window.location.search
+        rota: window.location.pathname
       })
     }).catch(() => {});
   } catch (e) {}
@@ -31,188 +31,144 @@ window.addEventListener('unhandledrejection', function(event) {
       body: JSON.stringify({
         mensagem: 'Unhandled Promise: ' + errorMsg,
         detalhe: detail,
-        rota: window.location.pathname + window.location.search
+        rota: window.location.pathname
       })
     }).catch(() => {});
   } catch (e) {}
 });
 
-// Utilitário de Notificações Toast Elegante
 function showToast(message, type = 'success') {
   let container = document.getElementById('toastContainer');
   if (!container) {
     container = document.createElement('div');
     container.id = 'toastContainer';
-    container.style.cssText = `
-      position: fixed;
-      top: 24px;
-      right: 1rem;
-      z-index: 99999;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      max-width: min(380px, calc(100vw - 2rem));
-    `;
+    container.className = 'studio-toast-list';
     container.setAttribute('role', 'status');
     document.body.appendChild(container);
   }
 
   const toast = document.createElement('div');
   const isSuccess = type === 'success';
-  toast.style.cssText = `
-    background: ${isSuccess ? '#352319' : '#8B2626'};
-    color: #FAF5EE;
-    border: 1px solid ${isSuccess ? '#C59B6D' : '#FF9999'};
-    border-radius: 12px;
-    padding: 14px 20px;
-    font-size: 0.88rem;
-    font-weight: 500;
-    box-shadow: 0 10px 25px rgba(0,0,0,0.25);
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    animation: slideInToast 0.3s ease;
-    transition: all 0.3s ease;
-  `;
-
-  toast.innerHTML = `
-    <span style="font-size: 1.2rem;">${isSuccess ? '✓' : '⚠️'}</span>
-    <span style="flex: 1; line-height: 1.4;">${message}</span>
-  `;
+  toast.className = 'studio-toast';
+  toast.classList.toggle('studio-toast-error', !isSuccess);
+  const icon = document.createElement('span');
+  icon.setAttribute('aria-hidden', 'true');
+  icon.textContent = isSuccess ? '✓' : '⚠';
+  toast.append(icon, document.createTextNode(message));
 
   container.appendChild(toast);
 
   setTimeout(() => {
-    toast.style.opacity = '0';
-    toast.style.transform = 'translateX(20px)';
+    toast.classList.add('studio-toast-dismissed');
     setTimeout(() => toast.remove(), 300);
   }, 4000);
 }
 
-// Injeta estilo de animação para os toasts
-if (!document.getElementById('toastStyle')) {
-  const style = document.createElement('style');
-  style.id = 'toastStyle';
-  style.textContent = `
-    @keyframes slideInToast {
-      from { opacity: 0; transform: translateX(40px); }
-      to { opacity: 1; transform: translateX(0); }
-    }
-  `;
-  document.head.appendChild(style);
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, char => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[char]);
 }
 
-// Função global para logout de qualquer perfil
-function logoutUsuario() {
-  sessionStorage.removeItem('cliente_autenticado');
-  sessionStorage.removeItem('cliente_nome');
-  sessionStorage.removeItem('cliente_galeria_id');
-  sessionStorage.removeItem('fotografo_autenticado');
-  sessionStorage.removeItem('usuario_nome');
-  sessionStorage.removeItem('admin_autenticado');
-  sessionStorage.removeItem('admin_nome');
-
-  // Limpa também do armazenamento persistente (Manter Conectado)
-  localStorage.removeItem('fotografo_manter_conectado');
-  localStorage.removeItem('fotografo_autenticado');
-  localStorage.removeItem('usuario_nome');
-  localStorage.removeItem('fotografo_nome');
-  localStorage.removeItem('admin_autenticado');
-  localStorage.removeItem('admin_nome');
-  localStorage.removeItem('cliente_manter_conectado');
-  localStorage.removeItem('cliente_autenticado');
-  localStorage.removeItem('cliente_nome');
-  localStorage.removeItem('cliente_galeria_id');
-
-  showToast('Sessão encerrada com sucesso.');
-  setTimeout(() => {
-    window.location.href = 'login.html';
-  }, 500);
+function htmlArgs(...args) {
+  return args.map(arg => escapeHtml(JSON.stringify(arg))).join(', ');
 }
 
-// ============================================================================
-// AUTO-BYPASS IMEDIATO DE LOGIN (EXECUÇÃO INSTANTÂNEA ANTES DE QUALQUER RENDER)
-// ============================================================================
-(function checkImmediateAuthRedirect() {
+async function studioRequest(url, options) {
+  let response;
   try {
-    const rawPath = window.location.pathname.split('/').pop().toLowerCase();
-    const page = rawPath || 'index.html';
-    const urlParams = new URLSearchParams(window.location.search);
-    const targetGalId = urlParams.get('id') || urlParams.get('galeria_id') || '';
-
-    const isFoto = (sessionStorage.getItem('fotografo_autenticado') === 'true') || (localStorage.getItem('fotografo_autenticado') === 'true');
-    const isAdmin = (sessionStorage.getItem('admin_autenticado') === 'true') || (localStorage.getItem('admin_autenticado') === 'true');
-    const isClient = (sessionStorage.getItem('cliente_autenticado') === 'true') || (localStorage.getItem('cliente_autenticado') === 'true');
-
-    if (targetGalId) {
-      localStorage.setItem('ultima_galeria_id', targetGalId);
-    }
-
-    // FOTÓGRAFO OU ADMIN LOGADO: Pula telas de login e vai direto para a seleção de fotos ou projetos
-    if (isFoto || isAdmin) {
-      if (page === 'login.html' || page === 'acesso.html' || page === 'login-cliente.html') {
-        const gId = targetGalId || localStorage.getItem('ultima_galeria_id') || '1';
-        window.location.replace(`escolha-fotos.html?id=${gId}&previa=true`);
-        return;
-      }
-      if (page === 'login-fotografo.html') {
-        window.location.replace('projetos.html');
-        return;
-      }
-      if (page === 'admin-login.html' && isAdmin) {
-        window.location.replace('admin.html');
-        return;
-      }
-    }
-
-    // CLIENTE LOGADO: Pula telas de login e vai para suas fotos
-    if (isClient && !isFoto && !isAdmin) {
-      if (page === 'login.html' || page === 'acesso.html' || page === 'login-cliente.html') {
-        const gId = sessionStorage.getItem('cliente_galeria_id') || localStorage.getItem('cliente_galeria_id') || targetGalId || '1';
-        window.location.replace(`escolha-fotos.html?id=${gId}`);
-        return;
-      }
-    }
-  } catch (err) {
-    console.error('Erro na verificação imediata de autenticação:', err);
+    response = await fetch(url, options);
+  } catch {
+    throw new Error('Não foi possível conectar ao servidor. Verifique sua conexão e tente novamente.');
   }
-})();
-
-document.addEventListener('DOMContentLoaded', () => {
-
-  // Sincroniza e restaura sessões entre localStorage e sessionStorage
-  const isFoto = (sessionStorage.getItem('fotografo_autenticado') === 'true') || (localStorage.getItem('fotografo_autenticado') === 'true');
-  const isAdmin = (sessionStorage.getItem('admin_autenticado') === 'true') || (localStorage.getItem('admin_autenticado') === 'true');
-  const isClient = (sessionStorage.getItem('cliente_autenticado') === 'true') || (localStorage.getItem('cliente_autenticado') === 'true');
-
-  if (isFoto) {
-    sessionStorage.setItem('fotografo_autenticado', 'true');
-    const uNome = sessionStorage.getItem('usuario_nome') || localStorage.getItem('usuario_nome') || localStorage.getItem('fotografo_nome') || 'Fotógrafo';
-    sessionStorage.setItem('usuario_nome', uNome);
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data || data.ok === false || data.success === false) {
+    const error = new Error(data?.error || data?.mensagem || `Erro ao atender a solicitação (HTTP ${response.status}).`);
+    error.status = response.status;
+    throw error;
   }
-  if (isAdmin) {
-    sessionStorage.setItem('admin_autenticado', 'true');
-    const aNome = sessionStorage.getItem('admin_nome') || localStorage.getItem('admin_nome') || 'Administrador';
-    sessionStorage.setItem('admin_nome', aNome);
-  }
-  if (isClient) {
-    sessionStorage.setItem('cliente_autenticado', 'true');
-    const cNome = sessionStorage.getItem('cliente_nome') || localStorage.getItem('cliente_nome');
-    if (cNome) sessionStorage.setItem('cliente_nome', cNome);
-    const cGal = sessionStorage.getItem('cliente_galeria_id') || localStorage.getItem('cliente_galeria_id');
-    if (cGal) sessionStorage.setItem('cliente_galeria_id', cGal);
-  }
+  return data;
+}
 
-  // Ativa botão no header apenas para administradores/fotógrafos autenticados
-  if (isAdmin || isFoto) {
-    if (document.body) {
-      document.body.classList.add('is-admin');
-    } else {
-      document.addEventListener('DOMContentLoaded', function() {
-        if (document.body) document.body.classList.add('is-admin');
-      });
-    }
+function studioJson(method, data) {
+  return {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data)
+  };
+}
+
+async function preencherClientes(select, emptyLabel) {
+  const { clientes } = await studioRequest('/api/clientes');
+  select.replaceChildren(new Option(clientes.length ? emptyLabel : 'Nenhum cliente cadastrado', ''));
+  for (const cliente of clientes) {
+    if (cliente.ativo === 0 || cliente.ativo === false) continue;
+    const option = new Option(`${cliente.nome} · ${cliente.email}`, cliente.id);
+    option.dataset.nome = cliente.nome;
+    select.add(option);
   }
+}
+
+window.studioSession = studioRequest('/api/auth/session').catch(error => {
+  if (error.status === 401) return {};
+  return { error };
+});
+
+async function logoutUsuario() {
+  try {
+    await studioRequest('/api/auth/logout', { method: 'POST' });
+    window.location.assign('/login.html');
+  } catch (error) {
+    showToast(error.message, 'error');
+  }
+}
+
+document.addEventListener('DOMContentLoaded', async () => {
+  const { user, galerias = [], error: sessionError } = await window.studioSession;
+  const isAdmin = user?.tipo === 'admin';
+  const isFoto = user?.tipo === 'fotografo';
+  const isClient = ['cliente', 'galeria'].includes(user?.tipo);
+  const isStaff = isAdmin || isFoto;
+  const currentPage = window.location.pathname.split('/').pop() || 'index.html';
+  const urlParams = new URLSearchParams(window.location.search);
+  const explicitGallery = urlParams.get('id') || urlParams.get('galeria_id') || '';
+  const targetGalId = /^\d+$/.test(explicitGallery) ? explicitGallery : '';
+  const previousGallery = sessionStorage.getItem('cliente_galeria_id');
+  const activeGallery = galerias.find(galeria => String(galeria.id) === (targetGalId || previousGallery))
+    || galerias[0];
+  const gParam = targetGalId ? `?id=${targetGalId}` : '';
+  const isDeliveryLogin = urlParams.get('next') === 'entrega';
+  const accessQuery = isDeliveryLogin ? `${gParam || '?'}${gParam ? '&' : ''}next=entrega` : gParam;
+  const destinationClient = `/${isDeliveryLogin ? 'entrega' : 'escolha-fotos'}.html${gParam}`;
+
+  if (activeGallery) sessionStorage.setItem('cliente_galeria_id', activeGallery.id);
+  else sessionStorage.removeItem('cliente_galeria_id');
+  if (isStaff) document.body.classList.add('is-admin');
+  if (isStaff && targetGalId) localStorage.setItem('ultima_galeria_id', targetGalId);
+
+  document.querySelectorAll('[data-access-profile="cliente"]').forEach(link => {
+    link.href = isClient && (!targetGalId || galerias.some(g => String(g.id) === targetGalId))
+      ? destinationClient : `/login-cliente.html${accessQuery}`;
+    if (isClient) link.querySelector('strong').textContent = 'Minhas Galerias';
+  });
+
+  if (currentPage === 'admin.html' && !isAdmin) {
+    window.location.replace('/admin-login.html');
+    return;
+  }
+  if ((currentPage === 'projetos.html' || currentPage.startsWith('galeria-')) && !isStaff) {
+    window.location.replace('/login-fotografo.html');
+    return;
+  }
+  if (currentPage === 'escolha-fotos.html' && !isClient && !isStaff) {
+    window.location.replace(`/acesso.html${gParam}`);
+    return;
+  }
+  if ((currentPage === 'admin-login.html' && isAdmin) || (currentPage === 'login-fotografo.html' && isStaff)) {
+    window.location.replace(isAdmin && currentPage === 'admin-login.html' ? '/admin.html' : '/projetos.html');
+    return;
+  }
+  if (sessionError) showToast(sessionError.message, 'error');
 
   // ── Gatilhos discretos de acesso ao Painel Administrativo ────────────────
   // 1. Atalho de teclado secreto: Ctrl + Shift + A
@@ -238,80 +194,6 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
   });
-
-  // ============================================================================
-  // 0. CONTROLE DE ACESSO E PERMISSÕES (ROLE-BASED ACCESS CONTROL)
-  // ============================================================================
-  const rawPath = window.location.pathname.split('/').pop().toLowerCase();
-  const currentPage = rawPath || 'index.html';
-  const urlParams = new URLSearchParams(window.location.search);
-  const targetGalId = urlParams.get('id') || urlParams.get('galeria_id') || '';
-
-  if (targetGalId) {
-    try { localStorage.setItem('ultima_galeria_id', targetGalId); } catch(e) {}
-  }
-
-  // REGRA A: FOTÓGRAFO OU ADMIN JÁ LOGADO ACESSANDO TELAS DE LOGIN/ESCOLHA DE PERFIL
-  if (isFoto || isAdmin) {
-    if (currentPage === 'login.html' || currentPage === 'acesso.html' || currentPage === 'login-cliente.html') {
-      const gId = targetGalId || localStorage.getItem('ultima_galeria_id') || '1';
-      window.location.replace(`escolha-fotos.html?id=${gId}&previa=true`);
-      return;
-    }
-    if (currentPage === 'login-fotografo.html') {
-      window.location.replace('projetos.html');
-      return;
-    }
-    if (currentPage === 'admin-login.html' && isAdmin) {
-      window.location.replace('admin.html');
-      return;
-    }
-  }
-
-  // REGRA B: CLIENTE JÁ LOGADO ACESSANDO TELAS DE LOGIN
-  if (isClient && !isFoto && !isAdmin) {
-    if (currentPage === 'login.html' || currentPage === 'acesso.html' || currentPage === 'login-cliente.html') {
-      const gId = sessionStorage.getItem('cliente_galeria_id') || localStorage.getItem('cliente_galeria_id') || targetGalId || '1';
-      window.location.replace(`escolha-fotos.html?id=${gId}`);
-      return;
-    }
-  }
-
-  // REGRA 1: Cliente restrito à seleção de fotos
-  if (isClient && !isFoto && !isAdmin) {
-    if (currentPage === 'projetos.html' || currentPage.startsWith('galeria-') || currentPage === 'admin.html') {
-      alert('Acesso restrito. Como cliente, você só tem acesso à Seleção de Fotos.');
-      const gId = sessionStorage.getItem('cliente_galeria_id') || '1';
-      window.location.href = `escolha-fotos.html?id=${gId}`;
-      return;
-    }
-  }
-
-  // REGRA 2: Projetos e Galerias restritos ao Fotógrafo e Administrador
-  if (currentPage === 'projetos.html' || currentPage.startsWith('galeria-')) {
-    if (!isFoto && !isAdmin) {
-      window.location.href = 'login-fotografo.html';
-      return;
-    }
-  }
-
-  // REGRA 3: Admin restrito exclusivamente ao Administrador
-  if (currentPage === 'admin.html') {
-    if (!isAdmin) {
-      window.location.href = 'admin-login.html';
-      return;
-    }
-  }
-
-  // REGRA 4: Tela de Escolha de Fotos
-  const isPrevia = urlParams.get('previa') === 'true';
-  if (currentPage === 'escolha-fotos.html') {
-    if (!isClient && !isFoto && !isAdmin && !isPrevia) {
-      const gParam = targetGalId ? `?id=${targetGalId}` : '';
-      window.location.href = `login-cliente.html${gParam}`;
-      return;
-    }
-  }
 
   // 1. Carrega Logotipo oficial do estúdio em todas as telas (Login, Header institucional, Favicon, etc.)
   const siteLogoImgs = document.querySelectorAll('#authLogoImg, #headerLogoImg');
@@ -349,8 +231,8 @@ document.addEventListener('DOMContentLoaded', () => {
       .catch(() => {});
   }
 
-  const clienteProfile = document.querySelector('[data-access-profile="cliente"]');
-  if (clienteProfile && targetGalId) clienteProfile.href = `/login-cliente.html?id=${encodeURIComponent(targetGalId)}`;
+  const codeLink = document.querySelector('[data-gallery-code-link]');
+  if (codeLink) codeLink.href = `/acesso.html${accessQuery}#formCodigoGaleria`;
 
   document.querySelectorAll('[data-password-toggle]').forEach(button => {
     button.addEventListener('click', () => {
@@ -379,225 +261,196 @@ document.addEventListener('DOMContentLoaded', () => {
   atualizarHeaderStatus();
 
   function atualizarHeaderStatus() {
+    if (!user) return;
+    const lastId = localStorage.getItem('ultima_galeria_id');
+    const id = isClient ? activeGallery?.id : (targetGalId || (/^\d+$/.test(lastId) ? lastId : ''));
+    const query = id ? `?id=${encodeURIComponent(id)}` : '';
+    const selection = isStaff ? (id ? `/escolha-fotos.html${query}&previa=true` : '/projetos.html') : '/escolha-fotos.html';
     const studioClient = document.querySelector('.studio-client');
-    if (studioClient && (isClient || isAdmin || isFoto)) {
-      const id = isClient
-        ? sessionStorage.getItem('cliente_galeria_id') || '1'
-        : localStorage.getItem('ultima_galeria_id') || '1';
-      const gallery = `id=${encodeURIComponent(id)}`;
-      studioClient.href = `/escolha-fotos.html?${gallery}${isClient ? '' : '&previa=true'}`;
-      studioClient.textContent = isClient ? 'Minhas fotos' : 'Prévia da seleção';
+    const nav = document.querySelector('.nav-links-right');
+    const label = isStaff ? 'Prévia da seleção' : 'Minhas Galerias';
+    const logout = document.createElement('button');
+    logout.type = 'button';
+    logout.textContent = 'Sair';
+    logout.addEventListener('click', logoutUsuario);
+    if (studioClient) {
+      studioClient.href = selection;
+      studioClient.textContent = label;
       const footer = document.querySelector('.studio-footer nav');
-      const delivery = footer.querySelector('a[href="/login.html"]');
-      delivery.href = `/entrega.html?${gallery}`;
-      delivery.textContent = 'Entrega de fotos';
-      if (isClient && !isAdmin && !isFoto) {
-        footer.querySelector('a[href="/projetos.html"]').hidden = true;
-        footer.querySelector('a[href="/admin-login.html"]').hidden = true;
+      const delivery = footer?.querySelector('a[href="/login.html"]');
+      if (delivery) {
+        delivery.href = `/entrega.html${query}`;
+        delivery.textContent = 'Entrega de fotos';
       }
-      const logout = document.createElement('button');
-      logout.type = 'button';
-      logout.textContent = 'Sair';
-      logout.addEventListener('click', logoutUsuario);
-      footer.appendChild(logout);
-      return;
-    }
-
-    const navRight = document.querySelector('.nav-links-right');
-    if (!navRight) return;
-
-    if (isClient) {
-      const gId = sessionStorage.getItem('cliente_galeria_id') || localStorage.getItem('cliente_galeria_id') || '1';
-      navRight.innerHTML = `
-        <a href="escolha-fotos.html?id=${gId}" class="nav-item ${currentPage === 'escolha-fotos.html' ? 'active-nav' : ''}">Minhas fotos</a>
-        <a href="entrega.html?id=${gId}" class="nav-item ${currentPage === 'entrega.html' ? 'active-nav' : ''}">Entrega</a>
-        <button type="button" onclick="logoutUsuario()">Sair</button>
+      if (isClient && footer) {
+        footer.querySelectorAll('a[href="/projetos.html"], a[href="/admin-login.html"]').forEach(link => {
+          link.hidden = true;
+        });
+      }
+      footer?.append(logout);
+    } else if (nav) {
+      nav.innerHTML = `
+        <a href="${selection}" class="nav-item ${currentPage === 'escolha-fotos.html' ? 'active-nav' : ''}">${label}</a>
+        <a href="/entrega.html${query}" class="nav-item ${currentPage === 'entrega.html' ? 'active-nav' : ''}">Entrega</a>
+        ${isStaff ? '<a href="/projetos.html" class="nav-item">Projetos</a>' : ''}
+        ${isAdmin ? '<a href="/admin.html" class="nav-item nav-admin-btn">Painel Admin</a>' : ''}
       `;
-    } else if (isAdmin) {
-      const gId = localStorage.getItem('ultima_galeria_id') || '1';
-      navRight.innerHTML = `
-        <a href="escolha-fotos.html?id=${gId}&previa=true" class="nav-item ${currentPage === 'escolha-fotos.html' ? 'active-nav' : ''}">Prévia da seleção</a>
-        <a href="entrega.html?id=${gId}" class="nav-item ${currentPage === 'entrega.html' ? 'active-nav' : ''}">Entrega</a>
-        <a href="projetos.html" class="nav-item ${currentPage === 'projetos.html' ? 'active-nav' : ''}">Projetos</a>
-        <a href="admin.html" class="nav-item nav-admin-btn ${currentPage === 'admin.html' ? 'active-admin' : ''}" title="Painel de Administração">
-          <span class="nav-admin-icon" aria-hidden="true">⚙️</span>
-          <span>Painel Admin</span>
-        </a>
-        <button type="button" onclick="logoutUsuario()">Sair</button>
-      `;
-    } else if (isFoto) {
-      const gId = localStorage.getItem('ultima_galeria_id') || '1';
-      navRight.innerHTML = `
-        <a href="escolha-fotos.html?id=${gId}&previa=true" class="nav-item ${currentPage === 'escolha-fotos.html' ? 'active-nav' : ''}">Prévia da seleção</a>
-        <a href="entrega.html?id=${gId}" class="nav-item ${currentPage === 'entrega.html' ? 'active-nav' : ''}">Entrega</a>
-        <a href="projetos.html" class="nav-item ${currentPage === 'projetos.html' ? 'active-nav' : ''}">Projetos</a>
-        <button type="button" onclick="logoutUsuario()">Sair</button>
-      `;
+      nav.append(logout);
     }
   }
 
-  // ============================================================================
-  // 1. TELA: LOGIN DO FOTÓGRAFO (login-fotografo.html)
-  // ============================================================================
-  const formFoto = document.getElementById('formLoginFotografo');
-  if (formFoto) {
-    const chkManter = document.getElementById('chkManterConectado');
-    const emailField = document.getElementById('fotoEmail');
-
-    // Recupera e-mail salvo e preferência de manter conectado
-    const savedEmail = localStorage.getItem('fotografo_lembrar_email');
-    if (savedEmail && emailField) {
-      emailField.value = savedEmail;
+  const loginForms = [
+    ['formLoginAdmin', 'admin', 'login', '/admin.html'],
+    ['formLoginFotografo', 'fotografo', 'email', '/projetos.html'],
+    ['formLoginCliente', 'cliente', 'login', destinationClient],
+    ['formCodigoGaleria', 'acesso', 'codigo', destinationClient]
+  ];
+  for (const [formId, role, field, destination] of loginForms) {
+    const form = document.getElementById(formId);
+    if (!form) continue;
+    const status = form.querySelector('[role="status"]');
+    const submit = form.querySelector('button[type="submit"]');
+    const input = form.elements[field];
+    const remember = form.elements.manter;
+    const savedLogin = `studio_login_${role}`;
+    if (remember && localStorage.getItem(savedLogin)) {
+      input.value = localStorage.getItem(savedLogin);
+      remember.checked = true;
     }
-    const savedManter = localStorage.getItem('fotografo_manter_conectado');
-    if (chkManter && savedManter !== null) {
-      chkManter.checked = (savedManter === 'true');
-    }
 
-    formFoto.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const email = emailField ? emailField.value.trim() : '';
-      const senha = document.getElementById('fotoSenha').value;
-      const manterConectado = chkManter ? chkManter.checked : true;
-      const btn = document.getElementById('btnEntrarFotografo');
-      const originalText = btn ? btn.innerHTML : '<span>Entrar</span><span>→</span>';
-
-      if (btn?.disabled) return;
-      if (btn) {
-        btn.disabled = true;
-        btn.textContent = 'Verificando…';
-      }
-
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const original = submit.textContent;
+      const value = input.value.trim();
+      status.textContent = '';
+      submit.disabled = true;
+      submit.textContent = 'Verificando…';
       try {
-        const res = await fetch('/api/auth/login-fotografo', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, senha })
-        });
-        const data = await res.json();
-
-        if (data.success) {
-          sessionStorage.setItem('fotografo_autenticado', 'true');
-          sessionStorage.setItem('usuario_nome', data.user.nome);
-
-          if (manterConectado) {
-            localStorage.setItem('fotografo_manter_conectado', 'true');
-            localStorage.setItem('fotografo_autenticado', 'true');
-            localStorage.setItem('usuario_nome', data.user.nome);
-            localStorage.setItem('fotografo_nome', data.user.nome);
-            localStorage.setItem('fotografo_lembrar_email', email);
-          } else {
-            localStorage.removeItem('fotografo_manter_conectado');
-            localStorage.removeItem('fotografo_autenticado');
-            localStorage.removeItem('usuario_nome');
-            localStorage.removeItem('fotografo_nome');
-            localStorage.removeItem('fotografo_lembrar_email');
-          }
-
-          if (data.user.tipo === 'admin') {
-            sessionStorage.setItem('admin_autenticado', 'true');
-            sessionStorage.setItem('admin_nome', data.user.nome);
-            if (manterConectado) {
-              localStorage.setItem('admin_autenticado', 'true');
-              localStorage.setItem('admin_nome', data.user.nome);
-            } else {
-              localStorage.removeItem('admin_autenticado');
-              localStorage.removeItem('admin_nome');
-            }
-          }
-
-          showToast(`Bem-vindo, ${data.user.nome}! Redirecionando...`);
-          setTimeout(() => {
-            window.location.href = 'projetos.html';
-          }, 800);
-        } else {
-          showToast(data.error || 'Credenciais inválidas.', 'error');
-          if (btn) { btn.disabled = false; btn.innerHTML = originalText; }
+        const body = { [field]: value, manter: Boolean(remember?.checked) };
+        if (role === 'acesso' && targetGalId) body.galeria_id = Number(targetGalId);
+        if (form.elements.senha) body.senha = form.elements.senha.value;
+        const data = await studioRequest(`/api/auth/${role === 'acesso' ? role : `login-${role}`}`, studioJson('POST', body));
+        let redirect = destination;
+        if ((role === 'cliente' || role === 'acesso') && targetGalId &&
+            !data.galerias?.some(g => String(g.id) === targetGalId)) {
+          redirect = '/escolha-fotos.html';
         }
-      } catch (err) {
-        showToast('Erro ao conectar ao servidor.', 'error');
-        if (btn) { btn.disabled = false; btn.innerHTML = originalText; }
+        sessionStorage.removeItem('cliente_galeria_id');
+        if (remember?.checked) localStorage.setItem(savedLogin, value);
+        else localStorage.removeItem(savedLogin);
+        window.location.replace(redirect);
+      } catch (error) {
+        status.textContent = error.message;
+        submit.disabled = false;
+        submit.textContent = original;
       }
     });
+
+    if (role === 'acesso' && urlParams.has('codigo')) {
+      input.value = urlParams.get('codigo');
+      urlParams.delete('codigo');
+      window.history.replaceState(null, '', `${window.location.pathname}?${urlParams}`.replace(/\?$/, ''));
+      form.requestSubmit();
+    }
   }
 
-  // ============================================================================
-  // 2. TELA: ACESSO DO CLIENTE (login-cliente.html)
-  // ============================================================================
-  const formCli = document.getElementById('formLoginCliente');
-  if (formCli) {
-    const chkManterCli = document.getElementById('chkManterConectadoCliente');
-    const loginField = document.getElementById('clienteLogin');
+  const formCliente = document.getElementById('formClienteAdmin');
+  if (formCliente) {
+    const list = document.getElementById('listaClientesAdmin');
+    const cancel = document.getElementById('cancelarEdicaoCliente');
+    const status = formCliente.querySelector('[role="status"]');
+    const submit = formCliente.querySelector('[type="submit"]');
+    let editingId;
 
-    // Recupera login salvo
-    const savedCliLogin = localStorage.getItem('cliente_lembrar_login');
-    if (savedCliLogin && loginField) {
-      loginField.value = savedCliLogin;
-    }
-    const savedManterCli = localStorage.getItem('cliente_manter_conectado');
-    if (chkManterCli && savedManterCli !== null) {
-      chkManterCli.checked = (savedManterCli === 'true');
+    function resetForm() {
+      editingId = null;
+      formCliente.reset();
+      formCliente.elements.senha.required = true;
+      submit.textContent = 'Cadastrar cliente';
+      cancel.hidden = true;
     }
 
-    formCli.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const login = loginField ? loginField.value.trim() : '';
-      const senha = document.getElementById('clienteSenha').value;
-      const manterConectado = chkManterCli ? chkManterCli.checked : true;
-      const btn = document.getElementById('btnAcessarFotos');
-      const originalText = btn ? btn.innerHTML : 'Acessar minhas fotos →';
-
-      if (btn?.disabled) return;
-      if (btn) {
-        btn.disabled = true;
-        btn.textContent = 'Verificando…';
+    async function renderClientes() {
+      const { clientes } = await studioRequest('/api/clientes');
+      list.replaceChildren();
+      if (!clientes.length) {
+        list.textContent = 'Nenhum cliente cadastrado.';
+        return;
       }
-
-      try {
-        const res = await fetch('/api/auth/login-cliente', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ login, senha })
+      for (const cliente of clientes) {
+        const row = document.createElement('div');
+        row.className = 'item-row-card';
+        const name = document.createElement('span');
+        name.textContent = [cliente.nome, cliente.email, cliente.telefone].filter(Boolean).join(' · ');
+        const actions = document.createElement('div');
+        actions.className = 'flex wrap gap-sm';
+        const gallery = document.createElement('button');
+        gallery.type = 'button';
+        gallery.className = 'studio-btn';
+        gallery.textContent = 'Nova galeria';
+        gallery.addEventListener('click', () => window.abrirModalNovoProjeto(cliente.id));
+        const edit = document.createElement('button');
+        edit.type = 'button';
+        edit.className = 'studio-btn';
+        edit.textContent = 'Editar';
+        edit.addEventListener('click', () => {
+          editingId = cliente.id;
+          for (const field of ['nome', 'email', 'login', 'telefone']) {
+            formCliente.elements[field].value = cliente[field] || '';
+          }
+          formCliente.elements.senha.value = '';
+          formCliente.elements.senha.required = false;
+          submit.textContent = 'Salvar alterações';
+          cancel.hidden = false;
+          status.textContent = 'Preencha a senha apenas se quiser alterá-la.';
+          formCliente.elements.nome.focus();
         });
-        const data = await res.json();
-
-        if (data.success) {
-          sessionStorage.setItem('cliente_autenticado', 'true');
-          sessionStorage.setItem('cliente_nome', data.user.nome);
-          if (data.user && data.user.galeria_id) {
-            sessionStorage.setItem('cliente_galeria_id', data.user.galeria_id);
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'btn-delete-item';
+        remove.textContent = 'Excluir';
+        remove.addEventListener('click', async () => {
+          if (!confirm(`Excluir o cadastro de ${cliente.nome} e desvincular seu acesso às galerias?`)) return;
+          remove.disabled = true;
+          try {
+            await studioRequest(`/api/clientes/${cliente.id}`, { method: 'DELETE' });
+            if (editingId === cliente.id) resetForm();
+            status.textContent = 'Cliente excluído.';
+            await renderClientes();
+          } catch (error) {
+            status.textContent = error.message;
+            remove.disabled = false;
           }
+        });
+        actions.append(gallery, edit, remove);
+        row.append(name, actions);
+        list.append(row);
+      }
+    }
 
-          if (manterConectado) {
-            localStorage.setItem('cliente_manter_conectado', 'true');
-            localStorage.setItem('cliente_autenticado', 'true');
-            localStorage.setItem('cliente_nome', data.user.nome);
-            localStorage.setItem('cliente_lembrar_login', login);
-            if (data.user && data.user.galeria_id) {
-              localStorage.setItem('cliente_galeria_id', data.user.galeria_id);
-            }
-          } else {
-            localStorage.removeItem('cliente_manter_conectado');
-            localStorage.removeItem('cliente_autenticado');
-            localStorage.removeItem('cliente_nome');
-            localStorage.removeItem('cliente_galeria_id');
-            localStorage.removeItem('cliente_lembrar_login');
-          }
-
-          showToast(`Acesso autorizado! Carregando sua galeria...`);
-          setTimeout(() => {
-            const destUrl = (data.user && data.user.galeria_id) ? `escolha-fotos.html?id=${data.user.galeria_id}` : 'escolha-fotos.html';
-            window.location.href = destUrl;
-          }, 800);
-        } else {
-          showToast(data.error || 'Dados incorretos.', 'error');
-          if (btn) { btn.disabled = false; btn.innerHTML = originalText; }
-        }
-      } catch (err) {
-        showToast('Erro ao conectar ao servidor.', 'error');
-        if (btn) { btn.disabled = false; btn.innerHTML = originalText; }
+    cancel.addEventListener('click', () => {
+      resetForm();
+      status.textContent = '';
+    });
+    formCliente.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (submit.disabled) return;
+      const data = Object.fromEntries(new FormData(formCliente));
+      if (!data.senha) delete data.senha;
+      submit.disabled = true;
+      try {
+        const path = editingId ? `/api/clientes/${editingId}` : '/api/clientes';
+        await studioRequest(path, studioJson(editingId ? 'PUT' : 'POST', data));
+        status.textContent = editingId ? 'Cadastro atualizado.' : 'Cliente cadastrado.';
+        resetForm();
+        await renderClientes();
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        submit.disabled = false;
       }
     });
+    renderClientes().catch(error => { list.textContent = error.message; });
   }
 
   // ============================================================================
@@ -610,9 +463,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const isGaleriaCliente = !!document.querySelector('.proofing-cards-grid, #photosGrid');
     if (!isGaleriaCliente) return;
 
-    const tipoUsuario = sessionStorage.getItem('usuario_tipo') || '';
-    const isFotoOuAdmin = tipoUsuario === 'fotografo' || tipoUsuario === 'admin';
-    if (isFotoOuAdmin) return;
+    if (isStaff) return;
 
     // ── 1. Bloqueia clique direito / menu de contexto nas imagens ────────
     document.addEventListener('contextmenu', function(e) {
@@ -657,19 +508,14 @@ document.addEventListener('DOMContentLoaded', () => {
     // ── MÓDULO 3: Dissuasão de Captura via keyup no PrintScreen ──────────
     window.addEventListener('keyup', function(e) {
       if (e.key === 'PrintScreen' || e.code === 'PrintScreen' || e.keyCode === 44) {
-        // 1. Limpa a área de transferência do usuário
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText('').catch(function() {});
-        }
-
-        // 2. Aplica classe com blur de 25px no container por 2 segundos
+        // Aplica classe com blur de 25px no container por 2 segundos
         const container = document.querySelector('.proofing-cards-grid, #photosGrid, main') || document.body;
         container.classList.add('screen-blur-25px');
         setTimeout(function() {
           container.classList.remove('screen-blur-25px');
         }, 2000);
 
-        mostrarAvisoProtecao('🔒 Captura de tela não permitida — Área de transferência limpa.');
+        mostrarAvisoProtecao('🔒 Imagens protegidas por direitos autorais.');
       }
     });
 
@@ -768,20 +614,49 @@ document.addEventListener('DOMContentLoaded', () => {
   // ============================================================================
   // 3. TELA: ESCOLHA DE FOTOS (escolha-fotos.html)
   // ============================================================================
+  const activeProofId = isClient ? activeGallery?.id : targetGalId;
+  const picker = document.getElementById('minhasGalerias');
+  const galleryStatus = document.getElementById('statusMinhaGaleria');
+  if (picker && activeGallery) {
+    const select = document.getElementById('selectMinhaGaleria');
+    for (const gallery of galerias) {
+      const title = [gallery.nome, gallery.categoria, `#${gallery.id}`].filter(Boolean).join(' · ');
+      select.add(new Option(title, gallery.id));
+    }
+    select.value = activeGallery.id;
+    picker.hidden = false;
+    select.disabled = galerias.length < 2;
+    select.addEventListener('change', () => {
+      window.location.assign(`/escolha-fotos.html?id=${encodeURIComponent(select.value)}`);
+    });
+    const { prazo_selecao: prazo, horario_prazo: hora, status_galeria: status } = activeGallery;
+    const prazoBR = prazo?.replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3/$2/$1');
+    galleryStatus.textContent = [status, prazoBR && !['sem prazo', '—'].includes(prazoBR.toLowerCase()) &&
+      `Prazo: ${prazoBR}${hora ? ` às ${hora}` : ''}`].filter(Boolean).join(' · ');
+  }
+
   const gridFotos = document.querySelector('.proofing-cards-grid');
   let salvandoSelecaoCliente = false;
-  if (gridFotos) {
+  if (gridFotos && !activeProofId) {
+    gridFotos.textContent = 'Nenhuma galeria disponível. Aguarde o convite do estúdio.';
+    document.getElementById('btnEnviarSelecao').disabled = true;
+    document.getElementById('selectionTop').hidden = true;
+  }
+  if (gridFotos && activeProofId) {
     let fotosGlobais = [];
     let totaisGaleria;
+    const favoriteFilter = document.createElement('button');
+    favoriteFilter.className = 'tab-filter-btn';
+    favoriteFilter.type = 'button';
+    favoriteFilter.dataset.filter = 'favorita';
+    favoriteFilter.setAttribute('aria-pressed', 'false');
+    favoriteFilter.textContent = 'Favoritas';
+    document.querySelector('.proofing-tabs-row').append(favoriteFilter);
     const tabsProof = document.querySelectorAll('.proofing-tabs-row .tab-filter-btn');
     const searchPhotoInput = document.querySelector('.photo-search-input-pill input');
     const selectOrdem = document.getElementById('selectOrdemFotosCliente');
     let filtroAtual = 'todas';
-    const galId = new URLSearchParams(window.location.search).get('galeria_id') || new URLSearchParams(window.location.search).get('id') || sessionStorage.getItem('cliente_galeria_id') || '1';
-    const escaparTextoFoto = text => String(text ?? '').replace(/[&"<]/g, char => ({
-      '&': '&amp;', '"': '&quot;', '<': '&lt;'
-    })[char]);
-
+    const galId = activeProofId;
     async function carregarFotos() {
       try {
         const [resFotos, resGal] = await Promise.all([
@@ -796,12 +671,23 @@ document.addEventListener('DOMContentLoaded', () => {
         window.fotosGlobaisCliente = fotosGlobais;
 
         // Gerenciamento de Bloqueio e Liberação pelo Fotógrafo
-        const isBloqueada = galData && (galData.selecao_bloqueada == 1 || galData.status_galeria === 'Seleção enviada');
+        const selectionSent = !!galData.selecao_bloqueada || galData.status_galeria === 'Seleção enviada';
+        const selectionUnavailable = galData.prazo_expirado || galData.pode_selecionar === false;
+        const isBloqueada = selectionSent || selectionUnavailable;
+        if (galleryStatus && galData.prazo_expirado && !galleryStatus.textContent.includes('Prazo encerrado')) {
+          galleryStatus.textContent += ' · Prazo encerrado';
+        }
         window.galeriaBloqueadaCliente = isBloqueada;
 
         const bannerContainer = document.getElementById('containerStatusBannerCliente');
         if (bannerContainer) {
-          if (isBloqueada) {
+          if (selectionUnavailable && !selectionSent) {
+            bannerContainer.textContent = galData.prazo_expirado
+              ? 'O prazo de seleção desta galeria foi encerrado.' : 'Esta galeria está disponível para visualização.';
+            document.getElementById('btnEnviarSelecao').disabled = true;
+            const sticky = document.querySelector('#mobileStickyActionBar .bar-btn');
+            if (sticky) sticky.disabled = true;
+          } else if (selectionSent) {
             bannerContainer.innerHTML = `
               <div style="background: linear-gradient(135deg, #2D1D14 0%, #452D1E 100%); border: 1.5px solid #C59B6D; border-radius: 14px; padding: 1.15rem 1.4rem; margin-bottom: 1.25rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; color: #FAF5EE; box-shadow: 0 4px 18px rgba(0,0,0,0.25); flex-wrap: wrap;">
                 <div style="display: flex; align-items: center; gap: 0.85rem;">
@@ -847,14 +733,14 @@ document.addEventListener('DOMContentLoaded', () => {
           }
 
           if (isFoto || isAdmin) {
-            const nomeFoto = sessionStorage.getItem('usuario_nome') || 'Fotógrafo';
+            const nomeFoto = escapeHtml(user?.nome || 'Fotógrafo');
             bannerContainer.innerHTML = `
               <div style="background: linear-gradient(135deg, #1C110A 0%, #352319 100%); border: 1.5px solid #C59B6D; border-radius: 14px; padding: 1.15rem 1.4rem; margin-bottom: 1.25rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; color: #FAF5EE; box-shadow: 0 4px 18px rgba(0,0,0,0.25); flex-wrap: wrap;">
                 <div style="display: flex; align-items: center; gap: 0.85rem;">
                   <span style="font-size: 1.8rem;">📷</span>
                   <div>
                     <strong style="display: block; font-size: 1rem; color: #C59B6D; margin-bottom: 2px;">Visualização do Fotógrafo · ${nomeFoto}</strong>
-                    <span style="font-size: 0.82rem; color: #FAF5EE; opacity: 0.92; line-height: 1.4;">Você está visualizando a seleção de fotos da galeria <strong>#${galId}</strong>. O login de cliente foi ignorado automaticamente para sua conveniência.</span>
+                    <span style="font-size: 0.82rem; color: #FAF5EE; opacity: 0.92; line-height: 1.4;">Você está visualizando a seleção de fotos da galeria <strong>#${galId}</strong>. Você está conectado com uma conta do estúdio.</span>
                   </div>
                 </div>
                 <div style="display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;">
@@ -868,7 +754,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const bc = document.getElementById('breadcrumbPathContainer');
         if (bc && (isFoto || isAdmin)) {
-          const nomeFoto = sessionStorage.getItem('usuario_nome') || 'Fotógrafo';
+          const nomeFoto = escapeHtml(user?.nome || 'Fotógrafo');
           bc.innerHTML = `
             <span class="breadcrumb-path" style="color:#C59B6D;">Painel do Estúdio &gt; <strong style="color:#352319;">Seleção de Fotos (${nomeFoto})</strong></span>
             <a href="projetos.html" style="font-size: 0.76rem; background: #C59B6D; color: #1C110A; font-weight: 800; padding: 4px 12px; border-radius: 9999px; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; box-shadow: 0 2px 8px rgba(0,0,0,0.2);">← Voltar aos Projetos</a>
@@ -936,7 +822,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (chipsLists.length > 0) {
         const pacotes = fotosGlobais.filter(f => f.status === 'pacote');
         chipsLists[0].innerHTML = pacotes.length > 0
-          ? pacotes.map(f => `<span class="photo-chip">${escaparTextoFoto(f.numero)}</span>`).join(' ')
+          ? pacotes.map(f => `<span class="photo-chip">${escapeHtml(f.numero)}</span>`).join(' ')
           : '<span style="font-size:0.75rem; color:#888;">Nenhuma foto no pacote.</span>';
       }
 
@@ -944,7 +830,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (chipsLists.length > 1) {
         const extras = fotosGlobais.filter(f => f.status === 'extra');
         chipsLists[1].innerHTML = extras.length > 0
-          ? extras.map(f => `<span class="photo-chip">${escaparTextoFoto(f.numero)}</span>`).join(' ')
+          ? extras.map(f => `<span class="photo-chip">${escapeHtml(f.numero)}</span>`).join(' ')
           : '<span style="font-size:0.75rem; color:#888;">Nenhuma foto extra.</span>';
       }
 
@@ -994,6 +880,7 @@ document.addEventListener('DOMContentLoaded', () => {
       gridFotos.innerHTML = fotos.map(f => {
         const isPacote = f.status === 'pacote';
         const isExtra = f.status === 'extra';
+        const favorite = Boolean(f.favoritada);
         const tagStatus = isPacote ? 'No pacote' : isExtra ? 'Extra' : 'Disponível';
         const statusClass = isPacote ? 'tag-pacote' : isExtra ? 'tag-extra' : 'tag-disponivel';
 
@@ -1004,13 +891,13 @@ document.addEventListener('DOMContentLoaded', () => {
           : '';
 
         return `
-          <div class="proofing-card ${isPacote ? 'card-selected-pacote' : isExtra ? 'card-selected-extra' : ''}" data-id="${f.id}" data-status="${f.status}" data-numero="${escaparTextoFoto(f.numero)}">
+          <div class="proofing-card ${isPacote ? 'card-selected-pacote' : isExtra ? 'card-selected-extra' : ''}" data-id="${f.id}" data-status="${f.status}" data-numero="${escapeHtml(f.numero)}">
             <div class="proofing-thumb-wrapper">
-              <img src="${escaparTextoFoto(f.arquivo)}" alt="${escaparTextoFoto(f.numero)}" onerror="this.onerror=null; this.src='/assets/logo/logo.png';" loading="lazy">
+              <img src="${escapeHtml(f.arquivo)}" alt="${escapeHtml(f.numero)}" onerror="this.onerror=null; this.src='/assets/logo/logo.png';" loading="lazy">
               <!-- Marca d'água oficial protetora -->
               <div class="watermark-overlay" title="Casa da Foto Studio - Marca d'água"></div>
               ${floatingPillHtml}
-              <button type="button" class="thumb-zoom-icon" aria-label="Ampliar ${escaparTextoFoto(f.numero)}" title="Ampliar foto">
+              <button type="button" class="thumb-zoom-icon" aria-label="Ampliar ${escapeHtml(f.numero)}" title="Ampliar foto">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
                   <circle cx="11" cy="11" r="8"></circle>
                   <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
@@ -1021,7 +908,7 @@ document.addEventListener('DOMContentLoaded', () => {
             </div>
             <div class="proofing-card-content">
               <div class="proofing-card-top-info">
-                <span class="photo-number-label">${escaparTextoFoto(f.numero)}</span>
+                <span class="photo-number-label">${escapeHtml(f.numero)}</span>
                 <span class="photo-status-tag ${statusClass}">${tagStatus}</span>
               </div>
               <div class="proof-actions-dual">
@@ -1037,9 +924,16 @@ document.addEventListener('DOMContentLoaded', () => {
                   class="btn-proof-toggle ${isExtra ? 'active-extra' : ''}" 
                   data-choice="extra" aria-pressed="${isExtra}" ${window.galeriaBloqueadaCliente ? 'disabled' : ''}
                   onclick="mudarStatusFoto(${f.id}, '${isExtra ? 'nao_selecionada' : 'extra'}')"
-                  title="${isExtra ? 'Remover dos extras' : 'Escolher como foto extra'}">
+                  title="${isExtra ? 'Remover dos extras' : 'Escolher como foto extra'}"
+                  ${!isExtra && window.galeriaDataCliente.permitir_extras === 0 ? 'disabled' : ''}>
                   <span class="toggle-icon">${isExtra ? '★' : '+'}</span>
                   <span>Extra</span>
+                </button>
+                <button type="button" class="btn-proof-toggle" data-choice="favorita"
+                  aria-pressed="${favorite}" ${window.galeriaBloqueadaCliente ? 'disabled' : ''}
+                  onclick="mudarStatusFoto(${f.id}, '${f.status}', ${!favorite})">
+                  <span aria-hidden="true">${favorite ? '♥' : '♡'}</span>
+                  <span>Favorita</span>
                 </button>
               </div>
             </div>
@@ -1052,7 +946,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const val = selectOrdem.value;
       const query = searchPhotoInput.value.trim().toLowerCase();
       const lista = fotosGlobais.filter(f =>
-        (filtroAtual === 'todas' || f.status === filtroAtual) &&
+        (filtroAtual === 'todas' || (filtroAtual === 'favorita' ? f.favoritada : f.status === filtroAtual)) &&
         (f.numero || '').toLowerCase().includes(query)
       );
 
@@ -1104,7 +998,7 @@ document.addEventListener('DOMContentLoaded', () => {
       });
     });
 
-    window.mudarStatusFoto = async function(id, novoStatus) {
+    window.mudarStatusFoto = async function(id, novoStatus, favoritada) {
       if (window.galeriaBloqueadaCliente || salvandoSelecaoCliente) return false;
       const item = fotosGlobais.find(foto => foto.id == id);
       if (!item) return false;
@@ -1115,16 +1009,17 @@ document.addEventListener('DOMContentLoaded', () => {
         const res = await fetch(`/api/galeria/${galId}/fotos/${id}/status`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status: novoStatus })
+          body: JSON.stringify({ status: novoStatus, favoritada })
         });
         const result = await res.json();
         if (!res.ok || !result.success) {
-          showToast('Não foi possível atualizar a seleção. Tente novamente.', 'error');
+          showToast(result.error || result.mensagem || 'Não foi possível atualizar a seleção. Tente novamente.', 'error');
           if (res.status === 403) await carregarFotos();
           return false;
         }
 
         item.status = result.status;
+        if (favoritada !== undefined) item.favoritada = result.favoritada ?? favoritada;
         totaisGaleria.pacote = result.pacote;
         totaisGaleria.extra = result.extra;
         atualizarMetricas(totaisGaleria, window.galeriaDataCliente);
@@ -1327,22 +1222,22 @@ document.addEventListener('DOMContentLoaded', () => {
         card.innerHTML = `
           <div class="card-top-row">
             <div class="card-avatar-thumb">
-              <img src="${proj.avatar_img || 'assets/logo/logo.png'}" alt="${proj.nome_cliente || 'Cliente'}" onerror="this.src='assets/logo/logo.png'">
+              <img src="${escapeHtml(proj.avatar_img || 'assets/logo/logo.png')}" alt="${escapeHtml(proj.nome_cliente || 'Cliente')}" onerror="this.src='assets/logo/logo.png'">
             </div>
             <div class="card-person-info">
-              <span class="card-client-name">${proj.nome_cliente || 'Sem Nome'}</span>
-              <span class="card-session-type">${proj.tipo_ensaio || 'Ensaio'}</span>
+              <span class="card-client-name">${escapeHtml(proj.nome_cliente || 'Sem Nome')}</span>
+              <span class="card-session-type">${escapeHtml(proj.tipo_ensaio || 'Ensaio')}</span>
             </div>
           </div>
           <div class="card-tags-row">
-            <span class="tag-badge">${proj.categoria_tag || 'Geral'}</span>
+            <span class="tag-badge">${escapeHtml(proj.categoria_tag || 'Geral')}</span>
             ${st === 'novos' ? '<span class="tag-badge tag-novo">Novo</span>' : ''}
             ${st === 'entrega' ? '<span class="tag-badge tag-pronto">Pronto</span>' : ''}
             ${st === 'finalizados' ? '<span class="tag-badge tag-finalizado">Finalizado</span>' : ''}
           </div>
           <div class="card-meta-row">
             <span class="card-meta-item">📋 ${proj.sessoes || 1} sessão(ões)</span>
-            <span class="card-meta-item">⏱ ${proj.prazo || 'sem prazo'}</span>
+            <span class="card-meta-item">⏱ ${escapeHtml(proj.prazo || 'sem prazo')}</span>
           </div>
           <div class="kanban-card-actions-wrapper">
             <div class="card-btn-grid-row">
@@ -1368,12 +1263,12 @@ document.addEventListener('DOMContentLoaded', () => {
               `}
             </div>
             <div class="card-btn-grid-row" style="margin-top: 3px;">
-              <button type="button" class="card-action-pill btn-pill-status" style="width: 100%;" onclick="window.abrirModalStatusGaleria(${proj.galeria_id || proj.id}, '${(proj.nome_cliente || '').replace(/'/g, "\\'")}', '${proj.status_galeria || 'Aguardando seleção'}', ${proj.selecao_bloqueada || 0})" title="Alterar status da galeria">
-                📋 ${proj.status_galeria || 'Status'} ▾
+              <button type="button" class="card-action-pill btn-pill-status" style="width: 100%;" onclick="window.abrirModalStatusGaleria(${htmlArgs(proj.galeria_id || proj.id, proj.nome_cliente || '', proj.status_galeria || 'Aguardando seleção', proj.selecao_bloqueada || 0)})" title="Alterar status da galeria">
+                📋 ${escapeHtml(proj.status_galeria || 'Status')} ▾
               </button>
             </div>
             <div class="card-btn-grid-row" style="margin-top: 3px;">
-              <button type="button" class="card-action-pill btn-pill-drive" style="width: 100%; font-size: 0.77rem; padding: 0.45rem 0.6rem;" onclick="window.abrirModalLinkDrive(${proj.galeria_id || proj.id}, '${(proj.nome_cliente || '').replace(/'/g, "\\'")}', '${(proj.tipo_ensaio || '').replace(/'/g, "\\'")}', '${(proj.link_drive || '').replace(/'/g, "\\'")}', '${(proj.mensagem_acesso || '').replace(/'/g, "\\'").replace(/\r?\n/g, '\\n')}')" title="Inserir ou editar link do Google Drive e mensagem personalizada de entrega">
+              <button type="button" class="card-action-pill btn-pill-drive" style="width: 100%; font-size: 0.77rem; padding: 0.45rem 0.6rem;" onclick="window.abrirModalLinkDrive(${htmlArgs(proj.galeria_id || proj.id, proj.nome_cliente || '', proj.tipo_ensaio || '', proj.link_drive || '', proj.mensagem_acesso || '')})" title="Inserir ou editar link do Google Drive e mensagem personalizada de entrega">
                 🔗 Link do Drive & Mensagem
               </button>
             </div>
@@ -1386,7 +1281,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 <option value="entrega" ${st==='entrega'?'selected':''}>Entrega</option>
                 <option value="finalizados" ${st==='finalizados'?'selected':''}>Finalizados</option>
               </select>
-              <button type="button" class="btn-remover-card-icon" onclick="removerProjetoCard(${proj.id}, '${(proj.nome_cliente || '').replace(/'/g, "\\'")}')" title="Excluir este projeto do Kanban">
+              <button type="button" class="btn-remover-card-icon" onclick="removerProjetoCard(${htmlArgs(proj.id, proj.nome_cliente || '')})" title="Excluir este projeto do Kanban">
                 🗑️
               </button>
             </div>
@@ -1437,18 +1332,14 @@ document.addEventListener('DOMContentLoaded', () => {
         colunas['entrega'].appendChild(emptyEntrega);
       }
 
-      // Se o Kanban estiver 100% vazio, exibe dica para criar projeto ou restaurar exemplos
       if (filtrados.length === 0 && colunas['novos']) {
         const emptyNovos = document.createElement('div');
         emptyNovos.style.cssText = 'padding: 1.75rem 1.1rem; text-align: center; background: #FFFFFF; border: 2px dashed #C59B6D; border-radius: 14px; margin: 0.5rem; box-shadow: 0 4px 12px rgba(45,29,20,0.04);';
         emptyNovos.innerHTML = `
           <div style="font-size: 2rem; margin-bottom: 0.35rem;">📷</div>
           <strong style="color: #2D1D14; font-size: 0.95rem; display: block; margin-bottom: 0.25rem;">Nenhum projeto encontrado</strong>
-          <span style="color: #7A6A5E; font-size: 0.78rem; display: block; margin-bottom: 0.9rem; line-height: 1.4;">Restaure as 5 galerias e ensaios de exemplo completos ou cadastre um novo projeto.</span>
+          <span style="color: #7A6A5E; font-size: 0.78rem; display: block; margin-bottom: 0.9rem; line-height: 1.4;">Cadastre um projeto para criar a primeira galeria.</span>
           <div style="display: flex; flex-direction: column; gap: 0.5rem;">
-            <button type="button" onclick="window.restaurarGaleriasExemplo()" style="background: linear-gradient(135deg, #8C5F35 0%, #684221 100%); color: #FFF; border: none; padding: 0.6rem 1.15rem; border-radius: 9999px; font-size: 0.8rem; font-weight: 700; cursor: pointer; box-shadow: 0 2px 6px rgba(140,95,53,0.3);">
-              ✨ Restaurar Galerias de Exemplo
-            </button>
             <button type="button" onclick="const b=document.getElementById('btnNovoProjeto'); if(b) b.click();" style="background: #FAF5EE; color: #5C4A3E; border: 1px solid #D8CAB9; padding: 0.5rem 1.1rem; border-radius: 9999px; font-size: 0.8rem; font-weight: 700; cursor: pointer;">
               + Criar Novo Projeto
             </button>
@@ -1584,7 +1475,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // ============================================================================
   // 5. TELA: CONFIGURAÇÕES DA GALERIA (galeria-config.html)
   // ============================================================================
-  let galConfigId = new URLSearchParams(window.location.search).get('id') || new URLSearchParams(window.location.search).get('projeto_id') || '1';
+  let galConfigId = targetGalId;
   window.galConfigId = galConfigId;
 
   window.uploadNovaCapaGaleria = function(event) {
@@ -1627,35 +1518,19 @@ document.addEventListener('DOMContentLoaded', () => {
       const res = await fetch('/api/categorias');
       const categorias = await res.json();
 
-      let lista = Array.isArray(categorias) ? categorias : [];
-      if (lista.length === 0) {
-        lista = [
-          { id: 1, nome: 'Galeria demonstrativa' },
-          { id: 2, nome: 'Ensaio Família' },
-          { id: 3, nome: 'Gestante' },
-          { id: 4, nome: 'Newborn' }
-        ];
-      }
+      const lista = Array.isArray(categorias) ? categorias : [];
 
       selects.forEach(select => {
-        const valorAtual = catSelecionada || select.value || (window.galeriaConfigAtual && window.galeriaConfigAtual.categoria) || 'Galeria demonstrativa';
-
-        let listaFinal = [...lista];
+        const valorAtual = catSelecionada || select.value || window.galeriaConfigAtual?.categoria || '';
+        const listaFinal = [...lista];
         if (valorAtual && valorAtual !== '__nova__' && !listaFinal.some(c => c.nome.toLowerCase() === valorAtual.toLowerCase())) {
-          listaFinal.unshift({ id: 'custom', nome: valorAtual });
+          listaFinal.unshift({ nome: valorAtual });
         }
 
-        let optionsHtml = listaFinal.map(cat => {
-          const isSel = (cat.nome.toLowerCase() === valorAtual.toLowerCase()) ? 'selected' : '';
-          return `<option value="${cat.nome}" ${isSel}>${cat.nome}</option>`;
-        }).join('');
-
-        optionsHtml += `<option value="__nova__" style="font-weight: 700; color: #8C5F35;">+ Adicionar nova categoria...</option>`;
-        select.innerHTML = optionsHtml;
-
-        if (valorAtual && valorAtual !== '__nova__') {
-          select.value = valorAtual;
-        }
+        select.replaceChildren(new Option('Selecione uma categoria', ''),
+          ...listaFinal.map(cat => new Option(cat.nome, cat.nome)),
+          new Option('Adicionar categoria', '__nova__'));
+        select.value = valorAtual === '__nova__' ? '' : valorAtual;
       });
 
       const valorFinal = catSelecionada || (selects[0] && selects[0].value);
@@ -1682,6 +1557,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const modal = document.getElementById('modalAddCategoria');
     if (modal) {
       modal.style.display = 'flex';
+
       const input = document.getElementById('inputNomeNovaCategoria');
       if (input) {
         input.value = '';
@@ -1695,7 +1571,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (modal) modal.style.display = 'none';
     const select = document.getElementById('selectCategoriaGaleria');
     if (select && select.value === '__nova__') {
-      select.value = (window.galeriaConfigAtual && window.galeriaConfigAtual.categoria) || (select.options[0] ? select.options[0].value : 'Galeria demonstrativa');
+      select.value = window.galeriaConfigAtual?.categoria || '';
     }
   };
 
@@ -1741,17 +1617,30 @@ document.addEventListener('DOMContentLoaded', () => {
   if (adminMain) {
     // Carrega dados da galeria
     window.carregarDadosGaleria = async function() {
+      if (!galConfigId) return;
       try {
-        const res = await fetch(`/api/galeria/${galConfigId}`);
-        const data = await res.json();
+        const data = await studioRequest(`/api/galeria/${galConfigId}`);
         window.galeriaConfigAtual = data;
+        const prazo = document.getElementById('inputPrazoSelecao');
+        if (prazo) prazo.value = (data.prazo_selecao || '').replace(/^(\d{2})\/(\d{2})\/(\d{4})$/, '$3-$2-$1');
+        const horario = document.getElementById('inputHorarioPrazo');
+        if (horario) horario.value = data.horario_prazo?.slice(0, 5) || '';
+        const resumoPrazo = document.getElementById('resumoPrazoSelecao');
+        if (resumoPrazo) resumoPrazo.textContent = prazo?.value
+          ? `Até ${prazo.value.split('-').reverse().join('/')} às ${horario?.value || '23:59'}`
+          : 'Prazo de seleção não definido.';
+        const mensagem = document.getElementById('txtMensagemAcesso') || document.querySelector('#tab-dados textarea');
+        if (mensagem) mensagem.value = data.mensagem_acesso || '';
+        for (const field of adminMain.querySelectorAll('.tab-pane input[name], .tab-pane select[name], .tab-pane textarea[name]')) {
+          if (!Object.hasOwn(data, field.name) || field.name === 'senha_galeria') continue;
+          if (field.type === 'radio') field.checked = field.value === String(data[field.name]);
+          else if (field.type === 'checkbox') field.checked = Boolean(data[field.name]);
+          else field.value = data[field.name] ?? '';
+        }
         if (data) {
-          if (data.foto_capa) {
-            const imgPreview = document.getElementById('imgPreviewCapaDesign');
-            if (imgPreview) imgPreview.src = data.foto_capa;
-            const imgLateral = document.getElementById('imgPreviewCapaGaleriaLateral');
-            if (imgLateral) imgLateral.src = data.foto_capa;
-          }
+          document.querySelectorAll('#imgPreviewCapaDesign, #imgPreviewCapaGaleriaLateral, #fotoCapaResumo').forEach(image => {
+            image.src = data.foto_capa || '/assets/logo/logo.png';
+          });
           if (data.nome) {
             const inpNome = document.getElementById('inputNomeGaleria');
             if (inpNome) inpNome.value = data.nome;
@@ -1786,9 +1675,13 @@ document.addEventListener('DOMContentLoaded', () => {
             selGal.value = String(data.id);
           }
           const inpDrive = document.getElementById('inputLinkGoogleDrive');
-          if (inpDrive && data.link_drive) {
-            inpDrive.value = data.link_drive;
-          }
+          if (inpDrive) inpDrive.value = data.link_drive || '';
+          const galleryLink = `/escolha-fotos.html?id=${data.id}&previa=true`;
+          document.querySelectorAll('.btn-previa-cliente, a[href*="escolha-fotos.html?previa=true"]').forEach(link => {
+            link.href = galleryLink;
+          });
+          const loginLink = document.getElementById('waLinkLateral');
+          if (loginLink) loginLink.value = `${window.location.origin}/login-cliente.html?id=${data.id}`;
           const btnSidebarEntrega = document.getElementById('btnSidebarVerEntrega');
           if (btnSidebarEntrega) {
             btnSidebarEntrega.href = `entrega.html?id=${galConfigId}`;
@@ -1834,17 +1727,20 @@ document.addEventListener('DOMContentLoaded', () => {
         const res = await fetch('/api/galerias');
         const galerias = await res.json();
         if (Array.isArray(galerias) && galerias.length > 0) {
-          select.innerHTML = galerias.map(g => {
+          select.replaceChildren(...galerias.map(g => {
             const cliente = g.nome_cliente ? ` · ${g.nome_cliente}` : '';
-            const fotos = ` (${g.total_fotos || 0} fotos)`;
-            return `<option value="${g.id}">${g.nome}${cliente}${fotos}</option>`;
-          }).join('');
+            return new Option(`${g.nome}${cliente} (${g.total_fotos || 0} fotos)`, g.id);
+          }));
 
-          const idDesejado = String(ativoId || galConfigId);
+          const linkedProject = urlParams.get('projeto_id');
+          const linkedGallery = linkedProject && galerias.find(g => String(g.projeto_id) === linkedProject);
+          const idDesejado = String(ativoId || galConfigId || linkedGallery?.id || '');
           const galeriaExiste = galerias.some(g => String(g.id) === idDesejado);
 
           if (galeriaExiste) {
             select.value = idDesejado;
+            galConfigId = idDesejado;
+            window.galConfigId = galConfigId;
           } else {
             select.value = String(galerias[0].id);
             galConfigId = String(galerias[0].id);
@@ -1869,28 +1765,12 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     };
 
-    window.trocarGaleriaConfigAtiva = async function(novoId) {
+    window.trocarGaleriaConfigAtiva = function(novoId) {
       if (!novoId) return;
-      galConfigId = String(novoId);
-      window.galConfigId = galConfigId;
-
       const url = new URL(window.location.href);
       url.searchParams.set('id', novoId);
-      window.history.pushState({}, '', url.toString());
-
-      const btnSidebarEntrega = document.getElementById('btnSidebarVerEntrega');
-      if (btnSidebarEntrega) {
-        btnSidebarEntrega.href = `entrega.html?id=${galConfigId}`;
-      }
-
-      if (typeof window.carregarDadosGaleria === 'function') await window.carregarDadosGaleria();
-      if (typeof window.carregarFotosGaleriaConfig === 'function') await window.carregarFotosGaleriaConfig();
-      if (typeof window.carregarDestinatariosConfig === 'function') await window.carregarDestinatariosConfig();
-      if (typeof window.carregarAtividadesClienteConfig === 'function') await window.carregarAtividadesClienteConfig();
-      if (typeof window.carregarResumoDesignConfig === 'function') await window.carregarResumoDesignConfig();
-      if (typeof window.carregarHistoricoGaleriaConfig === 'function') await window.carregarHistoricoGaleriaConfig();
-
-      showToast('✓ Galeria carregada com sucesso!');
+      url.searchParams.delete('projeto_id');
+      window.location.assign(url);
     };
 
     window.salvarStatusGaleriaDireto = async function(novoStatus) {
@@ -1918,8 +1798,76 @@ document.addEventListener('DOMContentLoaded', () => {
       window.alternarBloqueioGaleria(galConfigId, isBloq ? 0 : 1);
     };
 
-    window.carregarDadosGaleria();
-    window.carregarListaGaleriasConfig(galConfigId);
+    window.carregarListaGaleriasConfig(galConfigId).then(async () => {
+      if (!galConfigId) {
+        const state = document.createElement('p');
+        state.className = 'studio-state';
+        const link = document.createElement('a');
+        link.href = '/projetos.html';
+        link.textContent = 'Criar galeria em Projetos';
+        state.append('Nenhuma galeria cadastrada. ', link);
+        adminMain.replaceChildren(state);
+        return;
+      }
+      await window.carregarDadosGaleria();
+      window.carregarFotosGaleriaConfig();
+      window.carregarDestinatariosConfig();
+      window.carregarHistoricoAtividades();
+      window.carregarAtividadesClienteConfig();
+      window.atualizarPreviewMensagemWhatsApp();
+    });
+
+    const formVinculo = document.getElementById('formVincularCliente');
+    if (formVinculo) {
+      const select = formVinculo.elements.cliente_id;
+      const status = formVinculo.querySelector('[role="status"]');
+      const submit = formVinculo.querySelector('[type="submit"]');
+      preencherClientes(select, 'Selecione um cliente').catch(error => { status.textContent = error.message; });
+      formVinculo.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (!galConfigId || submit.disabled) return;
+        const data = { cliente_id: Number(select.value), permissao: formVinculo.elements.permissao.value };
+        submit.disabled = true;
+        try {
+          await studioRequest(`/api/galeria/${galConfigId}/destinatarios`, studioJson('POST', data));
+          status.textContent = 'Cliente vinculado à galeria.';
+          select.value = '';
+          await window.carregarDestinatariosConfig();
+        } catch (error) {
+          status.textContent = error.message;
+        } finally {
+          submit.disabled = false;
+        }
+      });
+    }
+
+    const formCodigo = document.getElementById('formCodigoGaleriaAdmin');
+    if (formCodigo) {
+      const field = formCodigo.elements.senha_galeria;
+      const status = formCodigo.querySelector('[role="status"]');
+      const submit = formCodigo.querySelector('[type="submit"]');
+      const revoke = document.getElementById('removerCodigoGaleria');
+      async function salvarCodigo(senha_galeria) {
+        if (!galConfigId || submit.disabled) return;
+        submit.disabled = revoke.disabled = true;
+        try {
+          await studioRequest(`/api/galeria/${galConfigId}`, studioJson('PUT', { senha_galeria }));
+          field.value = '';
+          status.textContent = senha_galeria ? 'Código salvo.' : 'Código desativado.';
+        } catch (error) {
+          status.textContent = error.message;
+        } finally {
+          submit.disabled = revoke.disabled = false;
+        }
+      }
+      formCodigo.addEventListener('submit', event => {
+        event.preventDefault();
+        const value = field.value.trim();
+        if (value) salvarCodigo(value);
+        else status.textContent = 'Informe o código que deseja salvar.';
+      });
+      revoke.addEventListener('click', () => salvarCodigo(''));
+    }
 
     // Função de alta eficiência para compactar fotos antes do envio (permanece muito abaixo do limite de 4.5MB da Vercel)
     async function otimizarFotoParaUpload(file, maxDimension = 1600, quality = 0.78) {
@@ -1969,7 +1917,8 @@ document.addEventListener('DOMContentLoaded', () => {
     // ── SUBIR FOTOS PARA A GALERIA DO CLIENTE COM MÁXIMA LEVEZA (ANTI-LIMIT VERCEL) ──
     window.uploadFotosParaGaleria = async function(input) {
       const files = input.files;
-      if (!files || files.length === 0) return;
+      const id = galConfigId;
+      if (!id || !files?.length || input.disabled) return;
 
       // Validação prévia contra formatos RAW ou HEIC incompatíveis com navegadores web
       const arquivosValidos = [];
@@ -1992,6 +1941,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
 
       const filesParaUpload = arquivosValidos;
+      input.disabled = true;
 
       const progressBox = document.getElementById('progressUploadGaleria');
       const bar = document.getElementById('barUploadGaleria');
@@ -2004,7 +1954,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (statusTxt) statusTxt.textContent = `Otimizando e preparando ${filesParaUpload.length} foto(s)...`;
 
       let totalSucesso = 0;
-      let totalErros = 0;
+      const erros = [];
 
       for (let i = 0; i < filesParaUpload.length; i++) {
         const file = filesParaUpload[i];
@@ -2016,51 +1966,60 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
           // Otimiza para max 1600px / qualidade 0.78 (~180KB - 300KB por foto)
           const filePronto = await otimizarFotoParaUpload(file, 1600, 0.78);
-          const formData = new FormData();
-          formData.append('fotos', filePronto, filePronto.name);
+          if (statusTxt) statusTxt.textContent = `Enviando foto ${i + 1} de ${filesParaUpload.length}…`;
+          const path = `/api/galeria/${id}/upload-fotos`;
+          const upload = await studioRequest(`${path}/assinar`, studioJson('POST', {
+            filename: filePronto.name, tamanho: filePronto.size
+          }));
 
-          if (statusTxt) statusTxt.textContent = `Enviando foto ${i + 1} de ${files.length} (${(filePronto.size / 1024).toFixed(0)} KB)...`;
-
-          const res = await fetch(`/api/galeria/${galConfigId}/upload-fotos`, {
-            method: 'POST',
-            body: formData
-          });
-          const data = await res.json();
-          if (data.success) {
-            totalSucesso += (data.inseridas && data.inseridas.length) || 1;
+          let data;
+          if (upload.direto) {
+            await new Promise((resolve, reject) => {
+              const request = new XMLHttpRequest();
+              request.open('PUT', upload.url);
+              request.setRequestHeader('Content-Type', filePronto.type || 'application/octet-stream');
+              request.timeout = 120000;
+              request.onload = () => {
+                if (request.status >= 200 && request.status < 300) resolve();
+                else reject(new Error(`Armazenamento recusou o envio (HTTP ${request.status}).`));
+              };
+              request.onerror = request.ontimeout = () => reject(new Error('Falha na conexão com o armazenamento.'));
+              request.send(filePronto);
+            });
+            data = await studioRequest(`${path}/confirmar`, studioJson('POST', {
+              arquivo: upload.arquivo, filename: filePronto.name
+            }));
           } else {
-            totalErros++;
-            console.warn(`Erro no upload da foto ${file.name}:`, data.error);
+            const formData = new FormData();
+            formData.append('fotos', filePronto, filePronto.name);
+            data = await studioRequest(path, { method: 'POST', body: formData });
           }
-        } catch (err) {
-          totalErros++;
-          console.error(`Falha no upload da foto ${file.name}:`, err);
+          totalSucesso += data.inseridas?.length ?? 1;
+        } catch (error) {
+          erros.push(`${file.name}: ${error.message}`);
         }
       }
 
       if (bar) bar.style.width = '100%';
       if (pctTxt) pctTxt.textContent = '100%';
-
-      if (totalSucesso > 0) {
-        showToast(`✓ ${totalSucesso} foto(s) enviada(s) com sucesso! Totalmente otimizadas.`);
-        if (statusTxt) statusTxt.textContent = `✓ Upload concluído com sucesso! ${totalSucesso} foto(s) importada(s).`;
-      } else {
-        showToast('Erro ao realizar upload das fotos.', 'error');
-        if (statusTxt) statusTxt.textContent = 'Falha no envio das fotos.';
-      }
+      const resultado = `${totalSucesso} foto(s) enviada(s)${erros.length ? ` e ${erros.length} com erro` : ''}.`;
+      if (statusTxt) statusTxt.textContent = erros.length ? `${resultado} ${erros[0]}` : resultado;
+      showToast(erros.length ? `${resultado} ${erros[0]}` : resultado, erros.length ? 'error' : 'success');
 
       setTimeout(() => {
         if (progressBox) progressBox.style.display = 'none';
       }, 2500);
 
       input.value = '';
-      if (typeof window.carregarFotosGaleriaConfig === 'function') {
+      input.disabled = false;
+      if (id === galConfigId && typeof window.carregarFotosGaleriaConfig === 'function') {
         window.carregarFotosGaleriaConfig();
       }
     };
 
     // ── CARREGAR E RENDERIZAR FOTOS DA GALERIA ──
     window.carregarFotosGaleriaConfig = async function() {
+      if (!galConfigId) return;
       const grid = document.getElementById('gridFotosGaleriaAdmin');
       if (!grid) return;
 
@@ -2117,13 +2076,13 @@ document.addEventListener('DOMContentLoaded', () => {
         return `
           <div class="admin-photo-card" style="position: relative;">
             <div style="position: relative; height: 120px; overflow: hidden; background: #EFE6DC;">
-              <img src="${f.arquivo}" alt="${f.numero}" style="width: 100%; height: 100%; object-fit: cover; cursor: pointer;" onclick="abrirLightbox('${f.arquivo}', '${f.numero}')" onerror="this.onerror=null; this.src='assets/logo/logo.png';">
+              <img src="${escapeHtml(f.arquivo)}" alt="${escapeHtml(f.numero)}" style="width: 100%; height: 100%; object-fit: cover; cursor: pointer;" onclick="abrirLightbox(${htmlArgs(f.arquivo, f.numero)})" onerror="this.onerror=null; this.src='assets/logo/logo.png';">
               <div class="watermark-overlay" style="opacity: 0.25;"></div>
               ${tagCapa}
             </div>
             <div style="padding: 0.65rem; display: flex; flex-direction: column; gap: 0.4rem; flex: 1;">
               <div style="display: flex; justify-content: space-between; align-items: center;">
-                <strong style="font-size: 0.78rem; color: #2D1D14; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${f.numero}">${f.numero}</strong>
+                <strong style="font-size: 0.78rem; color: #2D1D14; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${escapeHtml(f.numero)}">${escapeHtml(f.numero)}</strong>
                 ${statusBadge}
               </div>
               <div style="display: flex; gap: 0.35rem; margin-top: auto; padding-top: 4px;">
@@ -2193,6 +2152,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // ── FOTOS ESCOLHIDAS E EXPORTAÇÃO PARA WINDOWS 10 E 11 ──
     window.carregarFotosSelecionadas = async function() {
+      if (!galConfigId) return;
       try {
         const res = await fetch(`/api/galeria/${galConfigId}/selecionadas`);
         const d = await res.json();
@@ -2215,8 +2175,8 @@ document.addEventListener('DOMContentLoaded', () => {
           } else {
             listaVisual.innerHTML = d.fotos.map(f => `
               <div style="background: #FFF; border: 1px solid #D8CAB9; border-radius: 6px; overflow: hidden; text-align: center; padding: 4px;">
-                <img src="${f.arquivo}" alt="${f.numero}" style="width: 100%; height: 65px; object-fit: cover; border-radius: 4px; cursor: pointer;" onclick="abrirLightbox('${f.arquivo}', '${f.numero}')" onerror="this.onerror=null; this.src='assets/logo/logo.png';">
-                <span style="display: block; font-size: 0.7rem; font-weight: 700; color: #2D1D14; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${f.numero}</span>
+                <img src="${escapeHtml(f.arquivo)}" alt="${escapeHtml(f.numero)}" style="width: 100%; height: 65px; object-fit: cover; border-radius: 4px; cursor: pointer;" onclick="abrirLightbox(${htmlArgs(f.arquivo, f.numero)})" onerror="this.onerror=null; this.src='assets/logo/logo.png';">
+                <span style="display: block; font-size: 0.7rem; font-weight: 700; color: #2D1D14; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(f.numero)}</span>
                 <span style="display: block; font-size: 0.65rem; color: ${f.status === 'extra' ? '#9E744B' : '#2D1D14'}; font-weight: 600;">${f.status === 'extra' ? 'Extra' : 'Pacote'}</span>
               </div>
             `).join('');
@@ -2259,10 +2219,10 @@ document.addEventListener('DOMContentLoaded', () => {
     // ── WHATSAPP CONVITE PERSONALIZADO COM USUÁRIO E SENHA ──
     window.atualizarPreviewMensagemWhatsApp = function() {
       const nome = (document.getElementById('waNomeCliente') ? document.getElementById('waNomeCliente').value.trim() : '') || 'Cliente';
-      const user = (document.getElementById('waUsuarioCliente') ? document.getElementById('waUsuarioCliente').value.trim() : '') || 'cliente@exemplo.com';
-      const pass = (document.getElementById('waSenhaCliente') ? document.getElementById('waSenhaCliente').value.trim() : '') || '123456';
-      const origin = window.location.origin || 'http://localhost:8082';
-      const loginUrl = `${origin}/login-cliente.html`;
+      const login = document.getElementById('waUsuarioCliente')?.value.trim();
+      const pass = document.getElementById('waSenhaCliente')?.value;
+      const origin = window.location.origin;
+      const loginUrl = `${origin}/login-cliente.html?id=${galConfigId}`;
 
       const msg = `📸 *Olá, ${nome}!*
 
@@ -2270,8 +2230,7 @@ Suas fotos do ensaio já estão disponíveis para você escolher na *Casa da Fot
 
 Acesse sua galeria exclusiva pelo link abaixo:
 🔗 *Link de Acesso:* ${loginUrl}
-👤 *Usuário / E-mail:* ${user}
-🔑 *Senha:* ${pass}
+${login ? `👤 *Login:* ${login}\n` : ''}${pass ? `🔑 *Senha:* ${pass}\n` : ''}
 
 💡 *Como funciona a escolha:*
 1. Acesse o link acima e faça o login com seu usuário e senha.
@@ -2288,32 +2247,9 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
     window.enviarMensagemWhatsApp = async function() {
       const telInput = document.getElementById('waTelefoneCliente');
       const nomeInput = document.getElementById('waNomeCliente');
-      const emailInput = document.getElementById('waUsuarioCliente');
-      const senhaInput = document.getElementById('waSenhaCliente');
 
-      const nome = nomeInput ? nomeInput.value.trim() : '';
-      const email = emailInput ? emailInput.value.trim().toLowerCase() : '';
-      const senha = senhaInput ? senhaInput.value.trim() : '123456';
+      const nome = nomeInput?.value.trim();
       let tel = telInput ? telInput.value.replace(/\D/g, '') : '';
-
-      // Se preencheu nome e email, sincroniza imediatamente no banco para garantir login imediato
-      if (nome && email) {
-        try {
-          await fetch(`/api/galeria/${galConfigId}/destinatarios`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ nome, email, senha, permissao: 'Selecionar fotos' })
-          });
-          if (typeof window.carregarDestinatariosConfig === 'function') {
-            window.carregarDestinatariosConfig();
-          }
-          if (typeof window.carregarAtividadesClienteConfig === 'function') {
-            window.carregarAtividadesClienteConfig();
-          }
-        } catch (e) {
-          console.warn('Erro ao sincronizar cliente antes do WhatsApp:', e);
-        }
-      }
 
       if (!tel) {
         showToast('Informe o número de WhatsApp do cliente com DDD.', 'error');
@@ -2325,7 +2261,7 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
       const { msg } = window.atualizarPreviewMensagemWhatsApp();
       const url = `https://wa.me/${tel}?text=${encodeURIComponent(msg)}`;
       window.open(url, '_blank');
-      showToast(`✓ Convite preparado e acesso liberado para ${nome || 'o cliente'}!`);
+      showToast(`✓ Convite preparado para ${nome || 'o cliente'}!`);
     };
 
     window.enviarWhatsAppLateral = async function() {
@@ -2344,42 +2280,18 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
     };
 
     window.copiarMensagemWhatsApp = async function() {
-      const nomeInput = document.getElementById('waNomeCliente');
-      const emailInput = document.getElementById('waUsuarioCliente');
-      const senhaInput = document.getElementById('waSenhaCliente');
-
-      const nome = nomeInput ? nomeInput.value.trim() : '';
-      const email = emailInput ? emailInput.value.trim().toLowerCase() : '';
-      const senha = senhaInput ? senhaInput.value.trim() : '123456';
-
-      if (nome && email) {
-        try {
-          await fetch(`/api/galeria/${galConfigId}/destinatarios`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ nome, email, senha, permissao: 'Selecionar fotos' })
-          });
-          if (typeof window.carregarDestinatariosConfig === 'function') {
-            window.carregarDestinatariosConfig();
-          }
-          if (typeof window.carregarAtividadesClienteConfig === 'function') {
-            window.carregarAtividadesClienteConfig();
-          }
-        } catch (e) {}
-      }
-
       const { msg } = window.atualizarPreviewMensagemWhatsApp();
-      navigator.clipboard.writeText(msg).then(() => {
-        showToast(`✓ Mensagem copiada e acesso liberado para ${nome || email}!`);
-      }).catch(() => {
-        const ta = document.getElementById('waMensagemTexto');
-        if (ta) { ta.select(); document.execCommand('copy'); showToast('✓ Mensagem copiada!'); }
-      });
+      try {
+        await navigator.clipboard.writeText(msg);
+        showToast('Mensagem de convite copiada.');
+      } catch {
+        document.getElementById('waMensagemTexto')?.select();
+      }
     };
 
     window.copiarLinkLoginCliente = function() {
-      const origin = window.location.origin || 'http://localhost:8082';
-      const loginUrl = `${origin}/login-cliente.html`;
+      const origin = window.location.origin;
+      const loginUrl = `${origin}/login-cliente.html?id=${galConfigId}`;
       navigator.clipboard.writeText(loginUrl).then(() => {
         showToast('✓ Link da tela de login copiado!');
       });
@@ -2392,7 +2304,7 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
       if (btn) { btn.disabled = true; btn.innerHTML = 'Salvando...'; }
 
       const limite = parseInt(document.getElementById('inputLimitePacote')?.value) || 10;
-      const valorExtra = parseFloat(document.getElementById('inputValorFotoExtra')?.value) || 25.0;
+      const valorExtra = Number(document.getElementById('inputValorFotoExtra')?.value);
       const chkExtras = document.getElementById('chkPermitirExtras');
       const permitirExtras = chkExtras ? (chkExtras.checked ? 1 : 0) : 1;
 
@@ -2441,7 +2353,7 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
     window.salvarNovoDestinatarioModal = async function() {
       const nome = document.getElementById('modalNomeCliente')?.value.trim();
       const email = document.getElementById('modalEmailCliente')?.value.trim();
-      const senha = document.getElementById('modalSenhaCliente')?.value.trim() || '123456';
+      const senha = document.getElementById('modalSenhaCliente')?.value;
       const telefone = document.getElementById('modalTelefoneCliente')?.value.trim();
       const permissao = document.getElementById('modalPermissaoCliente')?.value;
       const btn = document.getElementById('btnSalvarModalCliente');
@@ -2457,7 +2369,7 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
         const res = await fetch(`/api/galeria/${galConfigId}/destinatarios`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ nome, email, senha, permissao })
+          body: JSON.stringify({ nome, email, senha, permissao, telefone })
         });
         const d = await res.json();
 
@@ -2481,6 +2393,7 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
           // Limpa o formulário do modal
           document.getElementById('modalNomeCliente').value = '';
           document.getElementById('modalEmailCliente').value = '';
+          document.getElementById('modalSenhaCliente').value = '';
           if (document.getElementById('modalTelefoneCliente')) document.getElementById('modalTelefoneCliente').value = '';
 
           await window.carregarDestinatariosConfig();
@@ -2502,38 +2415,33 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
       if (!container) return;
 
       if (!lista || lista.length === 0) {
-        container.innerHTML = '<div style="text-align: center; color: #888; padding: 1.75rem;">Nenhum destinatário encontrado com os filtros aplicados. Clique em "+ Adicionar destinatário" para cadastrar.</div>';
+        container.innerHTML = '<tr><td colspan="5" class="text-muted">Nenhum destinatário encontrado.</td></tr>';
         return;
       }
 
       container.innerHTML = lista.map(d => `
-        <div style="display: grid; grid-template-columns: 1.4fr 1.2fr 1fr 1fr 0.8fr; padding: 0.9rem 1rem; align-items: center; border-bottom: 1px solid #FAF5EE;">
-          <div>
-            <strong style="display: block; color: var(--text-dark); font-size: 0.88rem;">${d.nome}</strong>
-            <span style="color: var(--text-muted); font-size: 0.74rem;">✉️ ${d.email}</span>
-            ${d.principal ? '<span class="preview-pill-tag" style="margin-top: 3px; display: inline-block; font-size: 0.65rem;">Principal</span>' : ''}
-          </div>
-          <div>
-            <span class="preview-pill-tag" style="font-weight: 600;">${d.status_convite || 'Convite preparado'}</span>
-            <span style="display: block; font-size: 0.7rem; color: var(--text-muted); margin-top: 2px;">${d.data_convite || ''}</span>
-          </div>
-          <div>
-            <strong style="display: block; color: var(--text-dark); font-size: 0.8rem;">${d.ultimo_acesso || 'Aguardando'}</strong>
-            <span style="font-size: 0.7rem; color: var(--text-muted);">${d.total_acessos || 0} acessos</span>
-          </div>
-          <div>
-            <strong style="display: block; color: var(--text-dark); font-size: 0.8rem;">${d.fotos_pacote_count || 0} pct · ${d.fotos_extras_count || 0} ext</strong>
-            <span class="preview-pill-tag" style="font-size: 0.65rem;">${(d.fotos_pacote_count || d.fotos_extras_count) ? 'Em andamento' : 'Aguardando'}</span>
-          </div>
-          <div style="text-align: right; display: flex; gap: 0.4rem; justify-content: flex-end; align-items: center;">
-            <button type="button" onclick="prepararWhatsAppCliente('${d.nome.replace(/'/g, "\\'")}', '${d.email}')" style="background: #E8F8F0; border: 1px solid #A3E9C7; color: #1E8E5A; font-size: 0.72rem; font-weight: 700; padding: 4px 8px; border-radius: 6px; cursor: pointer;" title="Preparar mensagem de WhatsApp para este cliente">
-              💬 WhatsApp
-            </button>
-            <button type="button" onclick="excluirDestinatarioConfig(${d.id}, '${d.nome.replace(/'/g, "\\'")}')" style="background: #FFF; border: 1px solid #D8CAB9; color: #A83232; font-size: 0.72rem; padding: 4px 8px; border-radius: 6px; cursor: pointer;" title="Remover cliente desta galeria">
-              🗑️
-            </button>
-          </div>
-        </div>
+        <tr>
+          <td>
+            <strong class="block">${escapeHtml(d.nome)}</strong>
+            <span class="text-muted">${escapeHtml(d.email)}</span>
+            ${d.principal ? '<span class="preview-pill-tag">Principal</span>' : ''}
+          </td>
+          <td>
+            <strong>${escapeHtml(d.status_convite || 'Convite preparado')}</strong>
+            <span class="block text-muted">${escapeHtml(d.data_convite || '')}</span>
+          </td>
+          <td>
+            <strong class="block">${escapeHtml(d.ultimo_acesso || 'Aguardando')}</strong>
+            <span class="text-muted">${d.total_acessos || 0} acessos</span>
+          </td>
+          <td>${d.fotos_pacote_count || 0} do pacote · ${d.fotos_extras_count || 0} extras</td>
+          <td>
+            <div class="flex wrap gap-sm">
+              <button type="button" class="studio-btn" onclick="prepararWhatsAppCliente(${htmlArgs(d.nome || '', d.email || '')})">WhatsApp</button>
+              <button type="button" class="studio-btn text-danger" onclick="excluirDestinatarioConfig(${htmlArgs(d.id, d.nome || '')})">Remover</button>
+            </div>
+          </td>
+        </tr>
       `).join('');
     };
 
@@ -2568,6 +2476,7 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
     };
 
     window.carregarDestinatariosConfig = async function() {
+      if (!galConfigId) return;
       const container = document.getElementById('listaDestinatariosTabela');
       if (!container) return;
 
@@ -2603,45 +2512,9 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
       }
     };
 
-    const btnNovoConviteBtn = document.getElementById('btnPrepararNovoConvite');
-    if (btnNovoConviteBtn) {
-      btnNovoConviteBtn.addEventListener('click', async () => {
-        const inputNome = document.getElementById('inputNomeNovoConvite');
-        const inputEmail = document.getElementById('inputEmailNovoConvite');
-        const nome = inputNome ? inputNome.value.trim() : '';
-        const email = inputEmail ? inputEmail.value.trim() : '';
-
-        if (!nome || !email) {
-          showToast('Preencha nome e e-mail para cadastrar o destinatário.', 'error');
-          return;
-        }
-
-        try {
-          const res = await fetch(`/api/galeria/${galConfigId}/destinatarios`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ nome, email, senha: '123456' })
-          });
-          const d = await res.json();
-          if (d.success) {
-            showToast(`✓ Cliente "${nome}" cadastrado com sucesso!`);
-            if (inputNome) inputNome.value = '';
-            if (inputEmail) inputEmail.value = '';
-            window.carregarDestinatariosConfig();
-            if (typeof window.carregarHistoricoAtividades === 'function') {
-              window.carregarHistoricoAtividades();
-            }
-          } else {
-            showToast(d.error || 'Erro ao registrar convite.', 'error');
-          }
-        } catch (e) {
-          showToast('Erro ao comunicar com o servidor.', 'error');
-        }
-      });
-    }
-
     // ── GESTÃO DE HISTÓRICO E ATIVIDADES (TAB HISTÓRICO & TAB ATIVIDADES) ──
     window.carregarHistoricoAtividades = async function() {
+      if (!galConfigId) return;
       const container = document.getElementById('listaHistoricoAtividades');
       if (!container) return;
 
@@ -2663,13 +2536,13 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
         container.innerHTML = atividades.map(a => `
           <div style="padding: 0.85rem; border: 1px solid #E8DDD0; border-radius: 10px; display: flex; justify-content: space-between; align-items: center; background: #FFF;">
             <div style="display: flex; gap: 0.85rem; align-items: center;">
-              <span style="color: var(--text-muted); font-size: 0.73rem; width: 85px; line-height: 1.3;">${a.data_hora}</span>
+              <span style="color: var(--text-muted); font-size: 0.73rem; width: 85px; line-height: 1.3;">${escapeHtml(a.data_hora)}</span>
               <div>
-                <strong style="color: var(--text-dark); font-size: 0.85rem;">${a.titulo}</strong>
-                <div style="font-size: 0.74rem; color: var(--text-muted); margin-top: 2px;">${a.descricao || ''}</div>
+                <strong style="color: var(--text-dark); font-size: 0.85rem;">${escapeHtml(a.titulo)}</strong>
+                <div style="font-size: 0.74rem; color: var(--text-muted); margin-top: 2px;">${escapeHtml(a.descricao || '')}</div>
               </div>
             </div>
-            <span class="preview-pill-tag" style="${a.autor_tipo === 'Cliente' ? 'background:#FAF5EE; color:#666;' : ''}">${a.autor_tipo}</span>
+            <span class="preview-pill-tag" style="${a.autor_tipo === 'Cliente' ? 'background:#FAF5EE; color:#666;' : ''}">${escapeHtml(a.autor_tipo)}</span>
           </div>
         `).join('');
 
@@ -2714,6 +2587,7 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
 
     // ── ATIVIDADES DO CLIENTE (TAB 9 & galeria-atividades.html) ──
     window.carregarAtividadesClienteConfig = async function() {
+      if (!galConfigId) return;
       try {
         const [resGal, resFotos, resDest, resAtiv] = await Promise.all([
           fetch(`/api/galeria/${galConfigId}`),
@@ -2736,7 +2610,7 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
         if (selectDest) {
           const valAtual = selectDest.value;
           selectDest.innerHTML = '<option value="">Todos os destinatários</option>' + 
-            listaDest.map(d => `<option value="${d.id}" ${String(valAtual) === String(d.id) ? 'selected' : ''}>${d.nome} (${d.email})</option>`).join('');
+            listaDest.map(d => `<option value="${d.id}" ${String(valAtual) === String(d.id) ? 'selected' : ''}>${escapeHtml(d.nome)} (${escapeHtml(d.email)})</option>`).join('');
         }
 
         const destIdFiltro = selectDest ? selectDest.value : '';
@@ -2860,10 +2734,10 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
             feedContainer.innerHTML = ativCliente.slice(0, 10).map(a => `
               <div style="padding: 0.75rem; background: #FAF5EE; border-radius: 8px; display: flex; justify-content: space-between; align-items: center;">
                 <div>
-                  <strong>💻 ${a.data_hora}</strong>
-                  <div style="font-size: 0.74rem; color: var(--text-muted);">${a.titulo} - ${a.descricao || ''}</div>
+                  <strong>💻 ${escapeHtml(a.data_hora)}</strong>
+                  <div style="font-size: 0.74rem; color: var(--text-muted);">${escapeHtml(a.titulo)} - ${escapeHtml(a.descricao || '')}</div>
                 </div>
-                <span class="preview-pill-tag">${a.dispositivo || 'Navegador'}</span>
+                <span class="preview-pill-tag">${escapeHtml(a.dispositivo || 'Navegador')}</span>
               </div>
             `).join('');
           }
@@ -2873,113 +2747,41 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
       }
     };
 
-    // Inicializa carregamentos da galeria
-    window.carregarCategoriasConfig();
-    window.carregarFotosGaleriaConfig();
-    window.carregarDestinatariosConfig();
-    window.carregarHistoricoAtividades();
-    window.carregarAtividadesClienteConfig();
-    window.atualizarPreviewMensagemWhatsApp();
-
-    // Salvar preferências gerais de todas as abas
-    const salvarBtns = document.querySelectorAll('.btn-salvar-admin');
-    salvarBtns.forEach(btn => {
-      btn.addEventListener('click', async (e) => {
-        if (
-          btn.id === 'btnPrepararNovoConvite' || 
-          btn.id === 'btnExportarHistorico' || 
-          btn.id === 'btnSalvarModalCliente' ||
-          btn.id === 'btnSalvarModalCategoria' ||
-          btn.id === 'btnAbrirModalDestinatario' ||
-          btn.closest('#modalAddCliente') ||
-          btn.closest('#modalAddCategoria') ||
-          btn.textContent.includes('Adicionar') || 
-          btn.textContent.includes('Exportar') || 
-          btn.textContent.includes('Reenviar') || 
-          btn.textContent.includes('Enviar') || 
-          btn.textContent.includes('Regras') ||
-          btn.textContent.includes('Liberar')
-        ) {
-          return;
-        }
-
-        e.preventDefault();
-        const originalText = btn.innerHTML;
-        btn.innerHTML = '<span>Salvando no banco...</span>';
-
+    const galleryFieldIds = {
+      inputNomeGaleria: 'nome',
+      selectCategoriaGaleria: 'categoria',
+      txtMensagemAcesso: 'mensagem_acesso',
+      inputPrazoSelecao: 'prazo_selecao',
+      inputHorarioPrazo: 'horario_prazo'
+    };
+    document.querySelectorAll('[data-gallery-save]').forEach(button => {
+      button.addEventListener('click', async () => {
+        if (!galConfigId || button.disabled) return;
+        const tab = button.closest('.tab-pane');
+        const fields = tab.querySelectorAll('input[name], select[name], textarea[name], input[id], select[id], textarea[id]');
         const payload = {};
-        const inputNome = document.getElementById('inputNomeGaleria') || document.querySelector('#tab-dados input[type="text"]');
-        if (inputNome && inputNome.value) payload.nome = inputNome.value;
-
-        const selectCat = document.getElementById('selectCategoriaGaleria') || document.querySelector('#tab-dados select');
-        if (selectCat && selectCat.value && selectCat.value !== '__nova__') {
-          payload.categoria = selectCat.value;
-        }
-
-        const inputDrive = document.getElementById('inputLinkGoogleDrive');
-        if (inputDrive) {
-          payload.link_drive = inputDrive.value.trim();
-        }
-
-        const inputLimite = document.getElementById('inputLimitePacote');
-        if (inputLimite && inputLimite.value) {
-          payload.limite_pacote = parseInt(inputLimite.value, 10);
-        }
-
-        const inputValorExtra = document.getElementById('inputValorFotoExtra');
-        if (inputValorExtra && inputValorExtra.value !== '') {
-          payload.valor_foto_extra = parseFloat(inputValorExtra.value) || 0;
-        }
-
-        const chkExtras = document.getElementById('chkPermitirExtras');
-        if (chkExtras) {
-          payload.permitir_extras = chkExtras.checked ? 1 : 0;
-        }
-
-        const txtMensagemAcesso = document.getElementById('txtMensagemAcesso') || document.querySelector('#tab-dados textarea');
-        if (txtMensagemAcesso && txtMensagemAcesso.value) {
-          payload.mensagem_acesso = txtMensagemAcesso.value.trim();
-        }
-
-        try {
-          const res = await fetch(`/api/galeria/${galConfigId}`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-          });
-          const data = await res.json();
-          if (data.success) {
-            showToast('✓ Configurações salvas no banco de dados!');
-            if (payload.categoria) {
-              if (window.galeriaConfigAtual) window.galeriaConfigAtual.categoria = payload.categoria;
-              const pillTag = document.querySelector('.preview-pill-tag');
-              if (pillTag) pillTag.textContent = payload.categoria;
-            }
-            if (payload.link_drive !== undefined && window.galeriaConfigAtual) {
-              window.galeriaConfigAtual.link_drive = payload.link_drive;
-            }
-            window.carregarHistoricoAtividades();
-            window.carregarAtividadesClienteConfig();
+        for (const field of fields) {
+          const name = field.name || galleryFieldIds[field.id];
+          if (!name || field.value === '__nova__' || (field.type === 'radio' && !field.checked)) continue;
+          if (field.type === 'number') {
+            if (field.value !== '') payload[name] = Number(field.value);
           } else {
-            showToast('Erro ao salvar.', 'error');
+            payload[name] = field.type === 'checkbox' ? Number(field.checked) : field.value;
           }
-        } catch (err) {
-          showToast('Erro ao salvar no banco.', 'error');
+        }
+        button.disabled = true;
+        try {
+          await studioRequest(`/api/galeria/${galConfigId}`, studioJson('PUT', payload));
+          showToast('Configurações salvas.');
+          window.carregarDadosGaleria();
+        } catch (error) {
+          showToast(error.message, 'error');
         } finally {
-          btn.innerHTML = originalText;
+          button.disabled = false;
         }
       });
     });
 
-    // Binding para o botão de preparar novo convite se existir
-    const btnNovoConvite = document.getElementById('btnPrepararNovoConvite');
-    if (btnNovoConvite) {
-      btnNovoConvite.addEventListener('click', () => {
-        if (typeof window.prepararNovoConviteForm === 'function') {
-          window.prepararNovoConviteForm();
-        }
-      });
-    }
   }
 
   // ── Novas Funções Globais de Galeria e Destinatários ──────────────────────────
@@ -3071,54 +2873,11 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
     }
   };
 
-  window.prepararNovoConviteForm = async function() {
-    const inputNome = document.getElementById('inputNomeNovoConvite') || document.querySelector('#tab-clientes input[type="text"]');
-    const inputEmail = document.getElementById('inputEmailNovoConvite') || document.querySelector('#tab-clientes input[type="email"]');
-    const nome = inputNome ? inputNome.value.trim() : '';
-    const email = inputEmail ? inputEmail.value.trim() : '';
-
-    if (!nome || !email) {
-      showToast('Por favor, informe o nome e o e-mail do destinatário.', 'error');
-      if (inputNome && !nome) inputNome.focus();
-      else if (inputEmail && !email) inputEmail.focus();
-      return;
-    }
-
-    try {
-      const res = await fetch(`/api/galeria/${galConfigId}/destinatarios`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          nome: nome,
-          email: email,
-          senha: '123456',
-          permissao: 'Apenas visualizar'
-        })
-      });
-      const data = await res.json();
-      if (data.success) {
-        showToast(`✓ Convite preparado com sucesso para ${nome}!`);
-        if (inputNome) inputNome.value = '';
-        if (inputEmail) inputEmail.value = '';
-        if (typeof window.carregarDestinatariosConfig === 'function') {
-          window.carregarDestinatariosConfig();
-        }
-        if (typeof window.carregarHistoricoAtividades === 'function') {
-          window.carregarHistoricoAtividades();
-        }
-      } else {
-        showToast(data.error || 'Erro ao cadastrar convite.', 'error');
-      }
-    } catch (err) {
-      showToast('Erro de comunicação com o servidor.', 'error');
-    }
-  };
-
   window.enviarGaleriaAoCliente = function() {
     if (typeof window.switchAdminTab === 'function') {
       window.switchAdminTab('clientes');
     } else {
-      window.location.href = 'galeria-clientes.html';
+      window.location.href = `/galeria-config.html?id=${galConfigId}#clientes`;
     }
   };
 
@@ -3695,7 +3454,7 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
   };
 
   // Modal para "+ Novo projeto" e Galeria com Foto de Capa
-  window.abrirModalNovoProjeto = function() {
+  window.abrirModalNovoProjeto = async function(clienteId) {
     window.capaBase64Temp = null;
     let modal = document.getElementById('appModalNovoProjeto');
     if (!modal) {
@@ -3718,7 +3477,12 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
         <form onsubmit="event.preventDefault(); salvarNovoProjetoModal();">
           <div style="display: flex; flex-direction: column; gap: 0.85rem; margin-bottom: 1.25rem;">
             <div>
-              <label style="display:block; font-size:0.75rem; font-weight:700; color:#5C4A3E; margin-bottom:3px;">Nome do Cliente *</label>
+              <label class="field-label" for="novoProjClienteId">Cliente cadastrado</label>
+              <select class="field-select" id="novoProjClienteId">
+                <option value="">Carregando clientes…</option>
+              </select>
+              <p id="novoProjClienteStatus" role="status"></p>
+              <label class="field-label" for="novoProjCliente">Nome do cliente</label>
               <input type="text" id="novoProjCliente" placeholder="Ex: Juliana & Marcos" required style="width:100%; padding: 0.65rem 0.9rem; border-radius: 8px; border: 1px solid #D8CAB9; font-size: 0.88rem;">
             </div>
             <div>
@@ -3769,7 +3533,7 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
               </div>
               <div>
                 <label style="display:block; font-size:0.75rem; font-weight:700; color:#5C4A3E; margin-bottom:3px;">Prazo / Data</label>
-                <input type="text" id="novoProjPrazo" placeholder="Ex: 25 nov" style="width:100%; padding: 0.65rem 0.9rem; border-radius: 8px; border: 1px solid #D8CAB9; font-size: 0.88rem;">
+                <input type="date" id="novoProjPrazo" style="width:100%; padding: 0.65rem 0.9rem; border-radius: 8px; border: 1px solid #D8CAB9; font-size: 0.88rem;">
               </div>
             </div>
           </div>
@@ -3780,38 +3544,48 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
       </div>
     `;
     modal.style.display = 'flex';
+    const select = document.getElementById('novoProjClienteId');
+    const name = document.getElementById('novoProjCliente');
+    const status = document.getElementById('novoProjClienteStatus');
+    const submit = document.getElementById('btnSalvarNovoProjSubmit');
+    const updateName = () => {
+      name.value = select.selectedOptions[0]?.dataset.nome || '';
+      name.readOnly = Boolean(select.value);
+    };
+    select.addEventListener('change', updateName);
+    submit.disabled = true;
+    try {
+      await preencherClientes(select, 'Criar projeto sem vincular agora');
+      if (clienteId) select.value = clienteId;
+      updateName();
+      submit.disabled = Boolean(clienteId && !select.value);
+      if (submit.disabled) status.textContent = 'Cliente indisponível para vínculo.';
+    } catch (error) {
+      status.textContent = error.message;
+    }
   };
 
   window.salvarNovoProjetoModal = async function() {
     const nome = document.getElementById('novoProjCliente').value.trim();
+    const clienteId = Number(document.getElementById('novoProjClienteId').value) || null;
     const tipo = document.getElementById('novoProjTipo').value;
     const limitePacote = parseInt(document.getElementById('novoProjLimitePacote')?.value || 10);
     const valorExtra = parseFloat(document.getElementById('novoProjValorExtra')?.value || 25.0);
     const sessoes = parseInt(document.getElementById('novoProjSessoes').value || 1);
     const prazo = document.getElementById('novoProjPrazo').value.trim() || 'sem prazo';
     const btnSubmit = document.getElementById('btnSalvarNovoProjSubmit');
-    if (btnSubmit) btnSubmit.textContent = 'Criando galeria e salvando...';
+    if (btnSubmit.disabled) return;
+    btnSubmit.disabled = true;
+    btnSubmit.textContent = 'Criando galeria…';
 
     let foto_capa = 'assets/logo/logo.png';
 
-    // Se o usuário selecionou uma foto de capa
-    if (window.capaBase64Temp) {
-      try {
-        const upRes = await fetch('/api/upload', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ image: window.capaBase64Temp })
-        });
-        const upData = await upRes.json();
-        if (upData.success && upData.url) {
-          foto_capa = upData.url;
-        }
-      } catch (e) {
-        foto_capa = window.capaBase64Temp;
-      }
-    }
-
     try {
+      if (window.capaBase64Temp) {
+        const upload = await studioRequest('/api/upload', studioJson('POST', { image: window.capaBase64Temp }));
+        foto_capa = upload.url;
+      }
+
       let categoriaTag = tipo;
       if (tipo.includes('Retrato')) categoriaTag = 'Retrato';
       else if (tipo.includes('Casamento')) categoriaTag = 'Casamento';
@@ -3828,6 +3602,7 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           nome_cliente: nome,
+          cliente_id: clienteId,
           tipo_ensaio: tipo,
           categoria_tag: categoriaTag,
           status: 'novos',
@@ -3840,6 +3615,7 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
         })
       });
       const d = await res.json();
+      if (!res.ok || !d.success) throw new Error(d.error || 'Erro ao criar projeto.');
       if (d.success) {
         showToast(`✓ Projeto e Galeria de "${nome}" cadastrados com sucesso!`);
         const modal = document.getElementById('appModalNovoProjeto');
@@ -3898,9 +3674,10 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
         }
       }
     } catch (err) {
-      showToast('Erro ao criar projeto.', 'error');
+      showToast(err.message, 'error');
     } finally {
-      if (btnSubmit) btnSubmit.textContent = 'Salvar Projeto e Criar Galeria →';
+      btnSubmit.disabled = false;
+      btnSubmit.textContent = 'Salvar Projeto e Criar Galeria →';
     }
   };
 
@@ -3965,8 +3742,8 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
               <p style="font-size: 0.82rem; margin-bottom: 0.5rem; color: #5C4638;">
                 <strong>Instruções:</strong> No Lightroom Library, aperte <kbd style="background:#EFE6DC; padding:2px 6px; border-radius:4px;">Ctrl+F</kbd> (ou <kbd style="background:#EFE6DC; padding:2px 6px; border-radius:4px;">Cmd+F</kbd>), selecione <em>Qualquer Campo Pesquisável</em> e cole o texto abaixo:
               </p>
-              <div class="alboom-code-box" id="boxLr">${strLightroom}</div>
-              <button class="alboom-copy-btn" onclick="copiarTextoExport('${strLightroom.replace(/'/g, "\\'")}', 'Copiado para o Adobe Lightroom!')">📋 Copiar Lista para Lightroom</button>
+              <div class="alboom-code-box" id="boxLr">${escapeHtml(strLightroom)}</div>
+              <button class="alboom-copy-btn" onclick="copiarTextoExport(${htmlArgs(strLightroom, 'Copiado para o Adobe Lightroom!')})">📋 Copiar Lista para Lightroom</button>
             </div>
 
             <!-- Painel Windows Explorer -->
@@ -3974,8 +3751,8 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
               <p style="font-size: 0.82rem; margin-bottom: 0.5rem; color: #5C4638;">
                 <strong>Instruções:</strong> Abra a pasta das fotos no Windows Explorer, clique na barra de busca e cole a expressão abaixo:
               </p>
-              <div class="alboom-code-box" id="boxWin">${strWindows}</div>
-              <button class="alboom-copy-btn" onclick="copiarTextoExport('${strWindows.replace(/'/g, "\\'")}', 'Copiado para o Windows Explorer!')">📋 Copiar Busca para Windows</button>
+              <div class="alboom-code-box" id="boxWin">${escapeHtml(strWindows)}</div>
+              <button class="alboom-copy-btn" onclick="copiarTextoExport(${htmlArgs(strWindows, 'Copiado para o Windows Explorer!')})">📋 Copiar Busca para Windows</button>
             </div>
 
             <!-- Painel macOS Finder -->
@@ -3983,8 +3760,8 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
               <p style="font-size: 0.82rem; margin-bottom: 0.5rem; color: #5C4638;">
                 <strong>Instruções:</strong> No Finder, pressione <kbd style="background:#EFE6DC; padding:2px 6px; border-radius:4px;">Cmd+F</kbd> na pasta do ensaio e cole o texto abaixo:
               </p>
-              <div class="alboom-code-box" id="boxMac">${strFinder}</div>
-              <button class="alboom-copy-btn" onclick="copiarTextoExport('${strFinder.replace(/'/g, "\\'")}', 'Copiado para o macOS Finder!')">📋 Copiar Busca para Finder</button>
+              <div class="alboom-code-box" id="boxMac">${escapeHtml(strFinder)}</div>
+              <button class="alboom-copy-btn" onclick="copiarTextoExport(${htmlArgs(strFinder, 'Copiado para o macOS Finder!')})">📋 Copiar Busca para Finder</button>
             </div>
 
             <!-- Painel Comentários -->
@@ -3992,8 +3769,8 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
               <p style="font-size: 0.82rem; margin-bottom: 0.5rem; color: #5C4638;">
                 <strong>Observações e instruções de retoque deixadas pelo cliente:</strong>
               </p>
-              <div class="alboom-code-box" style="white-space: pre-wrap;" id="boxNotes">${strComentarios}</div>
-              <button class="alboom-copy-btn" onclick="copiarTextoExport('${strComentarios.replace(/'/g, "\\'").replace(/\n/g, '\\n')}', 'Comentários copiados!')">📋 Copiar Comentários</button>
+              <div class="alboom-code-box" style="white-space: pre-wrap;" id="boxNotes">${escapeHtml(strComentarios)}</div>
+              <button class="alboom-copy-btn" onclick="copiarTextoExport(${htmlArgs(strComentarios, 'Comentários copiados!')})">📋 Copiar Comentários</button>
             </div>
           </div>
         </div>
@@ -4033,32 +3810,16 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
     }
   };
 
-  // 2. Reativar Seleção da Galeria
-  window.reativarSelecao = async function(galeriaId) {
-    const galId = galeriaId || new URLSearchParams(window.location.search).get('id') || new URLSearchParams(window.location.search).get('galeria_id') || '1';
-    if (!confirm('Deseja reabrir a seleção para o cliente poder alterar suas escolhas?')) return;
-    try {
-      const res = await fetch(`/api/projetos/${galId}/status`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'andamento' })
-      });
-      const data = await res.json();
-      if (data.success) {
-        showToast('✓ Galeria reativada! O cliente agora pode alterar as fotos novamente.');
-        setTimeout(() => window.location.reload(), 1200);
-      } else {
-        showToast('Não foi possível alterar o status.', 'error');
-      }
-    } catch (e) {
-      showToast('Erro ao reativar seleção.', 'error');
+  window.reativarSelecao = function() {
+    if (galConfigId && confirm('Reabrir a seleção desta galeria para o cliente?')) {
+      window.alternarBloqueioGaleria(galConfigId, 0);
     }
   };
 
   // 3. Compartilhamento via WhatsApp e QR Code
   window.abrirModalCompartilharWhatsApp = function(galeriaId) {
     const galId = galeriaId || new URLSearchParams(window.location.search).get('id') || new URLSearchParams(window.location.search).get('galeria_id') || '1';
-    const linkGaleria = `${window.location.origin}/escolha-fotos.html?id=${galId}`;
+    const linkGaleria = `${window.location.origin}/acesso.html?id=${galId}`;
     const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=260x260&data=${encodeURIComponent(linkGaleria)}`;
     const mensagemWhats = `Olá! Suas fotos do ensaio estão prontas para você escolher na Casa da Foto Studio! 📷✨\n\nAcesse sua galeria exclusiva pelo link abaixo:\n${linkGaleria}\n\nEscolha suas favoritas com carinho!`;
     const whatsLink = `https://api.whatsapp.com/send?text=${encodeURIComponent(mensagemWhats)}`;
@@ -4112,12 +3873,12 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
 
   // 4. Modal de Confirmação de Envio da Seleção pelo Cliente
   window.iniciarModalEnviarSelecao = function() {
-    if (window.galeriaBloqueadaCliente) return;
+    if (window.galeriaBloqueadaCliente || !activeProofId) return;
     if (salvandoSelecaoCliente) {
       showToast('Aguarde a atualização da foto antes de enviar a seleção.', 'warning');
       return;
     }
-    const galId = new URLSearchParams(window.location.search).get('galeria_id') || new URLSearchParams(window.location.search).get('id') || sessionStorage.getItem('cliente_galeria_id') || '1';
+    const galId = activeProofId;
     
     // Busca fotos do estado global ou diretamente dos cards renderizados no DOM
     let fotos = window.fotosGlobaisCliente || [];
@@ -4217,7 +3978,7 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
           }
           setTimeout(() => window.location.reload(), 1500);
         } else {
-          showToast(d.mensagem || d.message || 'Erro ao enviar seleção.', 'error');
+          showToast(d.error || d.mensagem || 'Erro ao enviar seleção.', 'error');
           btn.disabled = false;
           btn.textContent = '✓ Confirmar e Enviar Escolha';
         }
@@ -4358,31 +4119,9 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
   // 10. GESTÃO DO LINK DO GOOGLE DRIVE & MENSAGEM PERSONALIZADA DE ENTREGA
   // ============================================================================
 
-  // ── RESTAURAR GALERIAS E PROJETOS DE DEMONSTRAÇÃO ──
-  window.restaurarGaleriasExemplo = async function() {
-    try {
-      showToast('Restaurando 5 galerias e ensaios de exemplo...');
-      const res = await fetch('/api/projetos/restaurar-exemplos', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' }
-      });
-      const data = await res.json();
-      if (data.success) {
-        showToast('✓ 5 Galerias de exemplo restauradas com sucesso!');
-        if (typeof window.carregarProjetosGlobal === 'function') {
-          await window.carregarProjetosGlobal();
-        }
-      } else {
-        showToast(data.error || 'Erro ao restaurar exemplos.', 'error');
-      }
-    } catch (e) {
-      showToast('Erro de conexão ao restaurar exemplos.', 'error');
-    }
-  };
-
   // ── LIMPAR TODOS OS PROJETOS E GALERIAS (QUADRO LIMPO) ──
   window.limparTodosProjetos = async function() {
-    if (!confirm('Deseja realmente apagar TODOS os projetos e galerias de teste do estúdio?\nEsta ação deixará o quadro Kanban totalmente limpo.')) {
+    if (!confirm('Deseja realmente excluir todos os projetos e galerias do estúdio?\nEsta ação deixará o quadro Kanban totalmente limpo.')) {
       return;
     }
     try {
@@ -4410,7 +4149,7 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
     const nome = (nomeCliente || 'Cliente Especial').trim();
     const ensaio = (tipoEnsaio || 'Ensaio Fotográfico').trim();
     const drive = (linkDrive || '').trim();
-    const origin = window.location.origin || 'http://localhost:8082';
+    const origin = window.location.origin;
     const linkWeb = `${origin}/entrega.html?id=${galId || 1}`;
 
     return `Olá, ${nome}! ✨📸
@@ -4451,7 +4190,7 @@ Momentos que ficam`;
       ? msgAcessoAtual.trim() 
       : window.gerarMensagemEntregaPadrao(nomeCli, tipoEns, driveLink, galId);
 
-    const origin = window.location.origin || 'http://localhost:8082';
+    const origin = window.location.origin;
     const linkPaginaEntrega = `${origin}/entrega.html?id=${galId}`;
 
     modal.style.display = 'flex';
@@ -4476,7 +4215,7 @@ Momentos que ficam`;
           <div style="background: #FAF6F0; border: 1px solid #E5D7C6; border-radius: 10px; padding: 0.75rem 1rem; display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.5rem;">
             <div>
               <span style="font-size: 0.72rem; color: #7A6A5E; display: block;">Cliente & Ensaio:</span>
-              <strong style="color: #2D1D14; font-size: 0.95rem;">👤 ${nomeCli} · 📷 ${tipoEns}</strong>
+              <strong style="color: #2D1D14; font-size: 0.95rem;">👤 ${escapeHtml(nomeCli)} · 📷 ${escapeHtml(tipoEns)}</strong>
             </div>
             <a href="${linkPaginaEntrega}" target="_blank" style="font-size: 0.78rem; font-weight: 700; color: #8C5F35; text-decoration: none; display: inline-flex; align-items: center; gap: 0.3rem; background: #FFFFFF; border: 1px solid #D8CAB9; padding: 0.35rem 0.85rem; border-radius: 9999px;">
               <span>🎁 Ver Página de Entrega ↗</span>
@@ -4503,7 +4242,7 @@ Momentos que ficam`;
               </a>
             </div>
             <span style="display: block; font-size: 0.74rem; color: #6B5546; line-height: 1.45;">
-              ✨ Ao abrir este link, o cliente <strong>${nomeCli}</strong> verá o nome dele no topo, a dedicatória especial do estúdio e o botão oficial para baixar os arquivos no <strong>Google Drive dele</strong>!
+              ✨ Ao abrir este link, o cliente <strong>${escapeHtml(nomeCli)}</strong> verá o nome dele no topo, a dedicatória especial do estúdio e o botão oficial para baixar os arquivos no <strong>Google Drive dele</strong>!
             </span>
           </div>
 
@@ -4513,7 +4252,7 @@ Momentos que ficam`;
               <span>🔗 Link da Pasta no Google Drive:</span>
               <span style="font-size: 0.74rem; color: #8C5F35; font-weight: 600;">(Alimenta o botão de download na página)</span>
             </label>
-            <input type="url" id="modalInputDriveLink" value="${driveLink}" placeholder="https://drive.google.com/drive/folders/1a2b3c4d5e...usp=sharing" style="width: 100%; padding: 0.8rem 1rem; border-radius: 10px; border: 1.5px solid #D8CAB9; font-size: 0.88rem; box-sizing: border-box; background: #FFFDF9; font-family: monospace;">
+            <input type="url" id="modalInputDriveLink" value="${escapeHtml(driveLink)}" placeholder="https://drive.google.com/drive/folders/1a2b3c4d5e...usp=sharing" style="width: 100%; padding: 0.8rem 1rem; border-radius: 10px; border: 1.5px solid #D8CAB9; font-size: 0.88rem; box-sizing: border-box; background: #FFFDF9; font-family: monospace;">
             <span style="display: block; font-size: 0.72rem; color: #7A6A5E; margin-top: 0.35rem;">
               💡 Dica: No Google Drive, clique com o botão direito na pasta de fotos, vá em <strong>Compartilhar</strong> e selecione <strong>"Qualquer pessoa com o link pode ser Leitor"</strong>.
             </span>
@@ -4525,11 +4264,11 @@ Momentos que ficam`;
               <label style="font-size: 0.82rem; font-weight: 700; color: #352319;">
                 ✉️ Mensagem Personalizada de Entrega (WhatsApp & E-mail):
               </label>
-              <button type="button" onclick="window.resetarMensagemDriveModal(${galId}, '${(nomeCli).replace(/'/g, "\\'")}', '${(tipoEns).replace(/'/g, "\\'")}')" style="background: none; border: none; font-size: 0.74rem; font-weight: 700; color: #8C5F35; cursor: pointer; text-decoration: underline;">
+              <button type="button" onclick="window.resetarMensagemDriveModal(${htmlArgs(galId, nomeCli, tipoEns)})" style="background: none; border: none; font-size: 0.74rem; font-weight: 700; color: #8C5F35; cursor: pointer; text-decoration: underline;">
                 ✨ Restaurar Modelo Padrão
               </button>
             </div>
-            <textarea id="modalTextareaDriveMsg" rows="7" style="width: 100%; padding: 0.85rem 1rem; border-radius: 10px; border: 1.5px solid #D8CAB9; font-size: 0.84rem; line-height: 1.55; box-sizing: border-box; background: #FFFFFF; font-family: inherit; resize: vertical;">${msgInicial}</textarea>
+            <textarea id="modalTextareaDriveMsg" rows="7" style="width: 100%; padding: 0.85rem 1rem; border-radius: 10px; border: 1.5px solid #D8CAB9; font-size: 0.84rem; line-height: 1.55; box-sizing: border-box; background: #FFFFFF; font-family: inherit; resize: vertical;">${escapeHtml(msgInicial)}</textarea>
             <span style="display: block; font-size: 0.72rem; color: #7A6A5E; margin-top: 0.35rem;">
               ✨ Esta dedicatória personalizada é exibida com destaque na <strong>Página de Entrega Oficial</strong> e fica pronta para enviar no <strong>WhatsApp</strong> do cliente.
             </span>

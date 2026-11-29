@@ -65,7 +65,6 @@ error.log
 access.log
 
 # ── TESTES ──
-test_suite.py
 tests/__pycache__/
 .pytest_cache/
 .coverage

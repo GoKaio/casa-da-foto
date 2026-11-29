@@ -7,7 +7,7 @@
   <link rel="icon" href="/assets/logo/logo.png" type="image/png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="/styles.css?v=estudio2">
+  <link rel="stylesheet" href="/styles.css">
 </head>
 <body class="auth-page studio-site">
   <main class="access-layout">
@@ -26,7 +26,7 @@
         <p class="studio-eyebrow">Área do cliente</p>
         <h1 id="accessTitle">Suas fotos</h1>
         <p class="access-intro">Use o login e a senha enviados pelo fotógrafo responsável pelo seu ensaio.</p>
-        <form class="access-form" id="formLoginCliente">
+        <form class="access-form" id="formLoginCliente" method="post">
           <label for="clienteLogin">Login</label>
           <input id="clienteLogin" name="login" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" required>
           <label for="clienteSenha">Senha</label>
@@ -34,9 +34,11 @@
             <input id="clienteSenha" name="senha" type="password" autocomplete="current-password" required>
             <button class="access-toggle" type="button" data-password-toggle="clienteSenha" aria-controls="clienteSenha">Mostrar</button>
           </div>
-          <label class="access-remember"><input type="checkbox" id="chkManterConectadoCliente"> Manter conectado neste dispositivo</label>
+          <label class="access-remember"><input type="checkbox" id="chkManterConectadoCliente" name="manter"> Manter conectado neste dispositivo</label>
           <button class="studio-btn studio-btn-primary" type="submit" id="btnAcessarFotos">Acessar minhas fotos</button>
+          <p role="status" class="access-feedback"></p>
         </form>
+        <a class="access-link" data-gallery-code-link href="/acesso.html#formCodigoGaleria">Tenho um código de galeria</a>
         <p class="access-help">Precisa dos dados de acesso? Peça ao fotógrafo responsável pelo seu ensaio.</p>
       </div>
       <footer class="access-footer">
@@ -44,6 +46,6 @@
       </footer>
     </section>
   </main>
-  <script src="/app.js?v=estudio2"></script>
+  <script src="/app.js"></script>
 </body>
 </html>

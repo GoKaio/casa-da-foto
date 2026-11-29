@@ -13,9 +13,8 @@
   <!-- Google Fonts: Luxury Editorial & UI Sans -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,600&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,400&family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="styles.css?v=estudio2">
+  <link rel="stylesheet" href="/styles.css">
 </head>
 <body class="studio-site studio-ui">
 
@@ -44,11 +43,16 @@
           
           <!-- Breadcrumb e Badge -->
           <div class="selection-breadcrumb-row">
-            <div style="display: flex; align-items: center; gap: 0.85rem;" id="breadcrumbPathContainer">
+            <div id="breadcrumbPathContainer" class="flex align-center gap-md">
               <span class="breadcrumb-path">Área do cliente &gt; <strong>Escolha de fotos</strong></span>
-              <a href="login.html" onclick="sessionStorage.removeItem('cliente_autenticado');" style="font-size: 0.75rem; color: #8C5F35; text-decoration: none; font-weight: 600;">(Sair ↗)</a>
             </div>
           </div>
+
+          <section id="minhasGalerias" class="admin-card-panel studio-gallery-picker" aria-label="Minhas Galerias" hidden>
+            <label for="selectMinhaGaleria">Minhas Galerias</label>
+            <select id="selectMinhaGaleria" class="field-select"></select>
+            <p id="statusMinhaGaleria"></p>
+          </section>
 
           <!-- Título Principal e Indicador de Passos -->
           <div class="selection-title-row">
@@ -155,7 +159,7 @@
 
             <!-- Grade Dinâmica de Fotos com Proteção Anti-Cópia Alboom -->
             <div class="proofing-cards-grid anticopy-shield" id="photosGrid">
-              <div style="grid-column: 1 / -1; text-align: center; padding: 3rem; color: #8C5F35; font-weight: 600;">
+              <div class="text-center text-brown text-semibold carregando-previa-das-fotos-group">
                 Carregando fotos da galeria...
               </div>
             </div>
@@ -206,7 +210,7 @@
                   <p class="summary-desc-text">
                     Não ocupam as vagas do pacote. Serão enviadas em uma lista separada.
                   </p>
-                  <div class="selected-pills-list" style="margin-bottom: 0.75rem;"></div>
+                  <div class="selected-pills-list admin-card-panel-group-15"></div>
                   <div class="alert-box-info">O valor por foto extra aparece aqui.</div>
                 </div>
 
@@ -287,6 +291,6 @@
 
 
 
-  <script src="app.js?v=estudio2"></script>
+  <script src="/app.js"></script>
 </body>
 </html>

@@ -13,9 +13,8 @@
   <!-- Google Fonts: Luxury Editorial & UI Sans -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,600&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,400&family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="styles.css?v=estudio2">
+  <link rel="stylesheet" href="/styles.css">
 </head>
 <body class="studio-site studio-ui">
 
@@ -51,7 +50,6 @@
               <button type="button" class="studio-btn" onclick="window.abrirModalLinkDriveRapido()">Configurar link do Google Drive</button>
               <a class="studio-btn" href="/entrega.html" target="_blank" rel="noopener">Página de entrega</a>
               <a class="studio-btn" href="/galeria-config.html">Configurar galeria</a>
-              <button type="button" class="studio-btn" onclick="window.restaurarGaleriasExemplo()">Restaurar galerias de exemplo</button>
               <button type="button" class="studio-btn work-danger" onclick="window.limparTodosProjetos()">Limpar quadro</button>
             </div>
           </details>
@@ -112,9 +110,9 @@
             </div>
 
             <div class="filter-controls-right">
-              <div style="display:flex; align-items:center; gap:0.4rem;">
-                <span class="order-by-label" style="font-size:0.82rem; color:#7A6A5E; font-weight:600;">Ordenar por:</span>
-                <select id="filtroOrdenacao" class="select-filter-pill" aria-label="Ordenar por" style="font-weight:600;">
+              <div class="flex align-center admin-card-panel-group-25">
+                <span class="order-by-label text-muted text-semibold como-o-cliente-vera-a-caption">Ordenar por:</span>
+                <select id="filtroOrdenacao" class="select-filter-pill text-semibold" aria-label="Ordenar por">
                   <option value="recente">Data de criação</option>
                   <option value="antigo">Mais antigo primeiro</option>
                   <option value="nome_asc">Nome do cliente (A-Z)</option>
@@ -198,6 +196,6 @@
 
   </div>
 
-  <script src="app.js?v=estudio2"></script>
+  <script src="/app.js"></script>
 </body>
 </html>

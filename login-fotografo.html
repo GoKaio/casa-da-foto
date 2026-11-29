@@ -7,7 +7,7 @@
   <link rel="icon" href="/assets/logo/logo.png" type="image/png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="/styles.css?v=estudio2">
+  <link rel="stylesheet" href="/styles.css">
 </head>
 <body class="auth-page studio-site">
   <main class="access-layout">
@@ -26,16 +26,17 @@
         <p class="studio-eyebrow">Área do fotógrafo</p>
         <h1 id="accessTitle">Painel do fotógrafo</h1>
         <p class="access-intro">Entre para gerenciar projetos, galerias e seleções de clientes.</p>
-        <form class="access-form" id="formLoginFotografo">
+        <form class="access-form" id="formLoginFotografo" method="post">
           <label for="fotoEmail">E-mail</label>
-          <input id="fotoEmail" name="login" type="email" autocomplete="username" autocapitalize="off" spellcheck="false" required>
+          <input id="fotoEmail" name="email" type="email" autocomplete="username" autocapitalize="off" spellcheck="false" required>
           <label for="fotoSenha">Senha</label>
           <div class="access-password">
             <input id="fotoSenha" name="senha" type="password" autocomplete="current-password" required>
             <button class="access-toggle" type="button" data-password-toggle="fotoSenha" aria-controls="fotoSenha">Mostrar</button>
           </div>
-          <label class="access-remember"><input type="checkbox" id="chkManterConectado"> Manter conectado neste dispositivo</label>
+          <label class="access-remember"><input type="checkbox" id="chkManterConectado" name="manter"> Manter conectado neste dispositivo</label>
           <button class="studio-btn studio-btn-primary" type="submit" id="btnEntrarFotografo">Entrar no painel</button>
+          <p role="status" class="access-feedback"></p>
         </form>
       </div>
       <footer class="access-footer">
@@ -43,6 +44,6 @@
       </footer>
     </section>
   </main>
-  <script src="/app.js?v=estudio2"></script>
+  <script src="/app.js"></script>
 </body>
 </html>

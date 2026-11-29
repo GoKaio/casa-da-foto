@@ -1,159 +1,33 @@
-# Casa da Foto Studio 📸
+# Casa da Foto Studio
 
-> Plataforma web full-stack para gestão de ensaios fotográficos, seleção de fotos por clientes e portfólio público — desenvolvida com Python, Bottle e SQLite.
+Sistema de estúdio com portfólio, gestão de clientes, seleção e entrega de fotos. O servidor Python usa Bottle e o front-end usa HTML, CSS e JavaScript.
 
----
+## Desenvolvimento local
 
-## 🚀 Início Rápido
+1. Instale o Python 3.9+ e execute `python -m pip install -r requirements.txt`.
+2. Copie `.env.example` para `.env`. Configure `ADMIN_USER` e uma senha em `ADMIN_PASS` ou um hash bcrypt em `ADMIN_PASS_HASH`. Quando ambos estiverem definidos, o hash prevalece.
+3. Execute `python server.py` e abra [o site local](http://127.0.0.1:8082/).
 
-### Pré-requisitos
-- Python 3.9+
-- pip
+Com as variáveis do Supabase vazias, o SQLite cria o esquema na primeira execução. Use `DB_FILE` e `UPLOAD_DIR` para escolher os caminhos locais. Se o arquivo do banco estiver em um sistema somente leitura, o servidor usa uma cópia temporária. Alterações nessa cópia duram apenas enquanto ela estiver acessível.
 
-### Instalação
+Entre em `/admin-login.html` para cadastrar fotógrafos e clientes. Vincule clientes a novos ensaios pelo painel ou na aba Clientes de cada galeria. A conta do cliente mostra os ensaios vinculados em `/login-cliente.html`. Use `/acesso.html` com o código individual para compartilhar um único ensaio. O estúdio controla a liberação e o prazo de download na aba Download. O link do Drive pode apontar para os arquivos finais organizados pelo estúdio.
 
-```bash
-# 1. Clone o repositório
-git clone https://github.com/seu-usuario/casa-da-foto.git
-cd casa-da-foto
+## Produção na Vercel
 
-# 2. Crie e ative um ambiente virtual
-python -m venv .venv
-# Windows:
-.venv\Scripts\activate
-# Linux/Mac:
-source .venv/bin/activate
+1. Aplique [supabase_schema.sql](supabase_schema.sql) no editor SQL do Supabase. O arquivo cria as tabelas, aplica migrações aditivas e prepara dois buckets. Revise o acesso a mídias antigas que ainda estejam em buckets públicos.
+2. Configure `SUPABASE_URL` e `SUPABASE_KEY` na Vercel. Use uma chave privada do servidor com função `service_role`. A aplicação usa o RPC `studio_db` com essas duas variáveis. Se também configurar `DATABASE_URL`, o banco usa a conexão PostgreSQL direta e os uploads continuam no Supabase Storage.
+3. Configure `ADMIN_USER`, `ADMIN_PASS_HASH` ou `ADMIN_PASS`, e `SECRET_KEY`. Gere uma chave de sessão com `python -c "import secrets; print(secrets.token_hex(32))"` e use o mesmo valor em todas as instâncias do ambiente. Opcionais `SUPABASE_PRIVATE_BUCKET` e `SUPABASE_STORAGE_BUCKET` podem substituir os buckets padrão quando eles já existirem com as permissões equivalentes.
+4. Crie um deploy de Preview. Confira um login, um upload de galeria e um download liberado usando o domínio do Preview. O build publica os arquivos estáticos em `dist/` e encaminha as rotas `/api/` à função Python.
 
-# 3. Instale as dependências
-pip install -r requirements.txt
+Fotos da galeria são enviadas diretamente ao bucket privado por URL assinada, até 20 MB por foto. Uploads administrativos de imagens públicas passam pela função e estão sujeitos ao limite de payload da Vercel. [Limites de Vercel Functions](https://vercel.com/docs/functions/limitations)
 
-# 4. Configure as variáveis de ambiente
-cp .env.example .env
-# Edite o .env com suas configurações
+## Verificação
 
-# 5. Inicialize o banco de dados
-python db.py
-
-# 6. Inicie o servidor
-python server.py
+```sh
+python test_suite.py
+python test_novas_funcoes.py
+node --check app.js
+python build_pages.py --vercel
 ```
 
-Acesse: **http://127.0.0.1:8082**
-
----
-
-## 👥 Perfis de Acesso
-
-| Perfil | URL de Login | Credenciais | Acesso |
-|--------|-------------|-------------|--------|
-| **Administrador** | `/admin-login.html` | `GoAdm` / `Go06190608*` | Painel de gestão do site |
-| **Fotógrafo** | `/login-fotografo.html` | `contato@casadafoto.com` / `123456` | Kanban + Galerias |
-| **Cliente** | `/login-cliente.html` | `cliente@exemplo.com` / `123456` | Seleção de fotos |
-
-> ⚠️ **Altere as senhas padrão imediatamente após o primeiro deploy!**
-
----
-
-## 🏗️ Arquitetura
-
-```
-casa-da-foto/
-├── server.py          # API REST + servidor estático (Bottle)
-├── db.py              # Banco SQLite + seeding + bcrypt
-├── app.js             # Lógica frontend (RBAC + API calls)
-├── styles.css         # Design system completo
-├── index.html         # Site público
-├── projetos.html      # Kanban do fotógrafo
-├── admin.html         # Painel administrativo
-├── admin-login.html   # Login do administrador
-├── login.html         # Seleção de perfil
-├── login-fotografo.html
-├── login-cliente.html
-├── escolha-fotos.html # Seleção de fotos (cliente)
-├── galeria-*.html     # Telas do fotógrafo
-├── assets/
-│   ├── logo/logo.png
-│   └── images/
-├── requirements.txt
-├── .env.example
-└── .gitignore
-```
-
----
-
-## 🔒 Segurança
-
-| Camada | Implementação |
-|--------|--------------|
-| **Senhas** | Hash bcrypt (rounds=12) |
-| **Rate Limiting** | 60 req/min geral · 5 req/min auth · Bloqueio 15min |
-| **Security Headers** | X-Frame-Options, CSP, HSTS, X-Content-Type-Options |
-| **CORS** | Whitelist de origens permitidas |
-| **Input Validation** | Sanitização HTML, validação de e-mail, comprimento máximo |
-| **Path Traversal** | Whitelist de extensões + bloqueio de `..` |
-| **SQL Injection** | Parameterized queries em 100% das consultas |
-| **Audit Log** | Registro de todos os logins e ações críticas |
-| **Dados Sensíveis** | Banco de dados e `.env` no `.gitignore` |
-
-Ver [SECURITY.md](SECURITY.md) para detalhes completos.
-
----
-
-## 📡 API Endpoints
-
-### Autenticação
-| Método | Rota | Descrição |
-|--------|------|-----------|
-| `POST` | `/api/auth/login-admin` | Login administrativo |
-| `POST` | `/api/auth/login-fotografo` | Login do fotógrafo |
-| `POST` | `/api/auth/login-cliente` | Login do cliente |
-
-### Projetos (Kanban)
-| Método | Rota | Descrição |
-|--------|------|-----------|
-| `GET` | `/api/projetos` | Lista projetos |
-| `POST` | `/api/projetos` | Cria projeto |
-| `PUT` | `/api/projetos/:id/status` | Atualiza status |
-| `DELETE` | `/api/projetos/:id` | Remove projeto |
-
-### Galeria / Fotos
-| Método | Rota | Descrição |
-|--------|------|-----------|
-| `GET` | `/api/galeria/:id/fotos` | Lista fotos |
-| `POST` | `/api/galeria/:id/fotos/:fid/toggle` | Alterna status |
-| `POST` | `/api/galeria/:id/enviar-selecao` | Envia seleção |
-
-### Site Público (Admin)
-| Método | Rota | Descrição |
-|--------|------|-----------|
-| `GET/POST` | `/api/site/categorias` | Categorias |
-| `DELETE` | `/api/site/categorias/:id` | Remove categoria |
-| `GET/POST` | `/api/site/fotos` | Fotos do carrossel |
-| `DELETE` | `/api/site/fotos/:id` | Remove foto |
-
----
-
-## 🛡️ Controle de Acesso (RBAC)
-
-```
-Cliente      → escolha-fotos.html apenas
-Fotógrafo    → projetos.html + galeria-*.html
-Administrador → admin.html + acesso total
-```
-
-Implementado no `app.js` com verificação de `sessionStorage` em cada carregamento de página.
-
----
-
-## 📦 Tecnologias
-
-- **Backend:** Python 3.9+ · Bottle 0.13 · SQLite3
-- **Segurança:** bcrypt · python-dotenv
-- **Frontend:** HTML5 · Vanilla CSS · Vanilla JavaScript
-- **Tipografia:** Inter (Google Fonts)
-
----
-
-## 📄 Licença
-
-MIT — veja [LICENSE](LICENSE) para detalhes.
+As duas suítes Python usam bancos SQLite temporários e exercitam o mesmo ponto de entrada WSGI usado na Vercel.

@@ -50,30 +50,3 @@ CREATE TABLE IF NOT EXISTS photos (
   INDEX idx_photos_album_order (album_id, display_order, id),
   INDEX idx_photos_album_selected (album_id, is_selected)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- ==============================================================================
--- DADOS INICIAIS DE TESTE / DEMONSTRAÇÃO (SEED)
--- ==============================================================================
--- Inserir cliente de demonstração
-INSERT INTO clients (id, name, phone, email, access_token)
-VALUES 
-  (1, 'Mariana e Arthur Silveira', '(11) 98765-4321', 'mariana.silveira@exemplo.com', 'a1b2c3d4e5f67890abcdef1234567890')
-ON DUPLICATE KEY UPDATE name=VALUES(name);
-
--- Inserir ensaios / álbuns do mesmo cliente (Multi-Galeria)
-INSERT INTO albums (id, client_id, title, cover_image_url, event_date, status, max_photos_included)
-VALUES
-  (1, 1, 'Ensaio Acompanhamento - 10 Meses', 'https://images.unsplash.com/photo-1544717305-2782549b5136?auto=format&fit=crop&w=800&q=80', '2026-08-15', 'concluido', 15),
-  (2, 1, 'Ensaio Acompanhamento - 11 Meses', 'https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=800&q=80', '2026-09-20', 'em_selecao', 20),
-  (3, 1, 'Ensaio Família Especial 1 Ano', 'https://images.unsplash.com/photo-1511895426328-dc8714191300?auto=format&fit=crop&w=800&q=80', '2026-10-18', 'em_selecao', 25)
-ON DUPLICATE KEY UPDATE title=VALUES(title);
-
--- Inserir fotos de exemplo para o álbum 2 (11 meses)
-INSERT INTO photos (id, album_id, original_name, storage_key, thumb_url, preview_url, is_selected, display_order)
-VALUES
-  (1, 2, 'IMG_1001.JPG', 'albums/2/IMG_1001_thumb.webp', 'https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=600&q=80', 'https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1920&q=85', 1, 1),
-  (2, 2, 'IMG_1002.JPG', 'albums/2/IMG_1002_thumb.webp', 'https://images.unsplash.com/photo-1544717305-2782549b5136?auto=format&fit=crop&w=600&q=80', 'https://images.unsplash.com/photo-1544717305-2782549b5136?auto=format&fit=crop&w=1920&q=85', 1, 2),
-  (3, 2, 'IMG_1003.JPG', 'albums/2/IMG_1003_thumb.webp', 'https://images.unsplash.com/photo-1511895426328-dc8714191300?auto=format&fit=crop&w=600&q=80', 'https://images.unsplash.com/photo-1511895426328-dc8714191300?auto=format&fit=crop&w=1920&q=85', 0, 3),
-  (4, 2, 'IMG_1004.JPG', 'albums/2/IMG_1004_thumb.webp', 'https://images.unsplash.com/photo-1471286174890-9c112ffca56a?auto=format&fit=crop&w=600&q=80', 'https://images.unsplash.com/photo-1471286174890-9c112ffca56a?auto=format&fit=crop&w=1920&q=85', 0, 4),
-  (5, 2, 'IMG_1005.JPG', 'albums/2/IMG_1005_thumb.webp', 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80', 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=1920&q=85', 0, 5)
-ON DUPLICATE KEY UPDATE original_name=VALUES(original_name);

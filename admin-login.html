@@ -7,7 +7,7 @@
   <link rel="icon" href="/assets/logo/logo.png" type="image/png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="/styles.css?v=estudio2">
+  <link rel="stylesheet" href="/styles.css">
 </head>
 <body class="auth-page studio-site">
   <main class="access-layout">
@@ -26,7 +26,7 @@
         <p class="studio-eyebrow">Administração</p>
         <h1 id="accessTitle">Painel administrativo</h1>
         <p class="access-intro">Entre para gerenciar o conteúdo do site e os acessos do estúdio.</p>
-        <form class="access-form" id="formLoginAdmin" onsubmit="event.preventDefault(); fazerLoginAdmin();">
+        <form class="access-form" id="formLoginAdmin" method="post">
           <label for="adminLogin">Login ou e-mail</label>
           <input id="adminLogin" name="login" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" required>
           <label for="adminSenha">Senha</label>
@@ -34,8 +34,9 @@
             <input id="adminSenha" name="senha" type="password" autocomplete="current-password" required>
             <button class="access-toggle" type="button" data-password-toggle="adminSenha" aria-controls="adminSenha">Mostrar</button>
           </div>
-          <label class="access-remember"><input type="checkbox" id="chkManterConectadoAdmin"> Manter conectado neste dispositivo</label>
+          <label class="access-remember"><input type="checkbox" id="chkManterConectadoAdmin" name="manter"> Manter conectado neste dispositivo</label>
           <button class="studio-btn studio-btn-primary" type="submit" id="btnEntrarAdmin">Entrar na administração</button>
+          <p role="status" class="access-feedback"></p>
         </form>
       </div>
       <footer class="access-footer">
@@ -43,75 +44,6 @@
       </footer>
     </section>
   </main>
-  <script src="/app.js?v=estudio2"></script>
-  <script>
-    const savedAdminLogin = localStorage.getItem('admin_lembrar_login');
-    if (savedAdminLogin) {
-      const el = document.getElementById('adminLogin');
-      if (el) el.value = savedAdminLogin;
-    }
-    const savedManterAdmin = localStorage.getItem('admin_manter_conectado');
-    const chkManterAdmin = document.getElementById('chkManterConectadoAdmin');
-    if (chkManterAdmin && savedManterAdmin !== null) {
-      chkManterAdmin.checked = (savedManterAdmin === 'true');
-    }
-
-    async function fazerLoginAdmin() {
-      const login = document.getElementById('adminLogin').value.trim();
-      const senha = document.getElementById('adminSenha').value.trim();
-      const manter = chkManterAdmin ? chkManterAdmin.checked : true;
-      const btn = document.getElementById('btnEntrarAdmin');
-      if (btn.disabled) return;
-      const originalText = btn.textContent;
-
-      btn.disabled = true;
-      btn.textContent = 'Verificando…';
-
-      try {
-        const res = await fetch('/api/auth/login-admin', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ login, senha })
-        });
-        const data = await res.json();
-
-        if (data.success) {
-          sessionStorage.setItem('admin_autenticado', 'true');
-          sessionStorage.setItem('admin_nome', data.user.nome);
-          sessionStorage.setItem('fotografo_autenticado', 'true');
-          sessionStorage.setItem('usuario_nome', data.user.nome);
-
-          if (manter) {
-            localStorage.setItem('admin_manter_conectado', 'true');
-            localStorage.setItem('admin_autenticado', 'true');
-            localStorage.setItem('admin_nome', data.user.nome);
-            localStorage.setItem('fotografo_manter_conectado', 'true');
-            localStorage.setItem('fotografo_autenticado', 'true');
-            localStorage.setItem('usuario_nome', data.user.nome);
-            localStorage.setItem('fotografo_nome', data.user.nome);
-            localStorage.setItem('admin_lembrar_login', login);
-          } else {
-            localStorage.removeItem('admin_manter_conectado');
-            localStorage.removeItem('admin_autenticado');
-            localStorage.removeItem('admin_nome');
-            localStorage.removeItem('admin_lembrar_login');
-          }
-
-          showToast('Acesso concedido! Carregando painel...');
-          setTimeout(() => {
-            window.location.href = 'admin.html';
-          }, 600);
-        } else {
-          showToast(data.error || 'Credenciais inválidas.', 'error');
-          btn.disabled = false;
-          btn.textContent = originalText;
-        }
-      } catch (err) {
-        showToast('Erro ao conectar ao servidor.', 'error');
-        btn.disabled = false;
-        btn.textContent = originalText;
-      }
-    }
-  </script>
+  <script src="/app.js"></script>
 </body>
 </html>

@@ -1,96 +1,145 @@
-"""
-Módulo de Conectividade e Storage do Supabase - Casa da Foto Studio
-Implementa padrões resilientes recomendados em GUIA_VERCEL_SERVERLESS_E_SUPABASE.md:
-- Instanciação fora do handler para reaproveitamento em warm starts (Seção 3.4)
-- Upload e CDN do Supabase Storage para evitar cotas de imagem da Vercel (Seção 4.1)
-- Separação rígida de chaves (Seção 3.5)
-"""
-
-import os
 import mimetypes
+import os
+from urllib.parse import quote
+
 import requests
+from dotenv import load_dotenv
 
-try:
-    from dotenv import load_dotenv
-    load_dotenv()
-except ImportError:
-    pass
+load_dotenv()
 
-# ── 1. CONFIGURAÇÕES E CHAVES DO SUPABASE ─────────────────────────────────────
-# URL pública do projeto Supabase (ex: https://xyzcompany.supabase.co)
-SUPABASE_URL = os.environ.get('SUPABASE_URL') or os.environ.get('NEXT_PUBLIC_SUPABASE_URL', '')
+PRIVATE_MARKER = 'supabase-private:'
 
-# Chave anônima pública (usada para operações públicas com RLS)
-SUPABASE_ANON_KEY = os.environ.get('SUPABASE_ANON_KEY') or os.environ.get('NEXT_PUBLIC_SUPABASE_ANON_KEY', '')
 
-# Chave de serviço (EXCLUSIVA de backend serverless, NUNCA expor ao cliente!)
-SUPABASE_SERVICE_ROLE_KEY = os.environ.get('SUPABASE_SERVICE_ROLE_KEY', '')
+class SupabaseError(RuntimeError):
+    def __init__(self, status, code=None):
+        super().__init__('Serviço Supabase indisponível' if code != '40001' else 'Dados alterados em outra operação')
+        self.status = status
+        self.code = code
+
 
 def get_supabase_url():
-    return os.environ.get('SUPABASE_URL') or os.environ.get('NEXT_PUBLIC_SUPABASE_URL', '')
+    return (os.environ.get('SUPABASE_URL') or os.environ.get('NEXT_PUBLIC_SUPABASE_URL', '')).rstrip('/')
+
 
 def get_supabase_key():
-    return os.environ.get('SUPABASE_SERVICE_ROLE_KEY') or os.environ.get('SUPABASE_ANON_KEY') or os.environ.get('NEXT_PUBLIC_SUPABASE_ANON_KEY', '')
+    return os.environ.get('SUPABASE_KEY') or os.environ.get('SUPABASE_SERVICE_ROLE_KEY', '')
 
-def get_storage_bucket():
-    return os.environ.get('SUPABASE_STORAGE_BUCKET', 'casadafoto-uploads')
 
-def is_supabase_configured() -> bool:
-    """Retorna True se as credenciais do Supabase estiverem configuradas."""
+def is_supabase_configured():
     return bool(get_supabase_url() and get_supabase_key())
 
-def get_auth_header() -> dict:
-    """Retorna os headers de autorização para chamadas REST do Supabase."""
-    token = get_supabase_key()
-    return {
-        'apikey': token,
-        'Authorization': f'Bearer {token}'
-    }
 
-# ── 2. SUPABASE STORAGE (UPLOADS VIA CDN GLOBAL) ──────────────────────────────
-def upload_para_supabase_storage(file_bytes: bytes, filename: str, content_type: str = None) -> str:
-    """
-    Envia arquivo binário diretamente para o Supabase Storage.
-    Retorna a URL pública da CDN do Supabase Storage se configurado, ou None em caso de falha/ausência de config.
-    """
+def get_auth_header():
+    key = get_supabase_key()
+    headers = {'apikey': key}
+    if key.startswith('eyJ'):
+        headers['Authorization'] = f'Bearer {key}'
+    return headers
+
+
+def _request(method, path, *, headers=None, **kwargs):
+    try:
+        result = requests.request(method, f'{get_supabase_url()}{path}',
+                                  headers={**get_auth_header(), **(headers or {})},
+                                  timeout=(5, 30), **kwargs)
+    except requests.RequestException as error:
+        raise SupabaseError(502) from error
+    return result
+
+
+def _raise_for_error(result):
+    if not result.ok:
+        try:
+            content = result.json()
+        except ValueError:
+            content = {}
+        raise SupabaseError(result.status_code, content.get('code'))
+
+
+def supabase_db(operations, preview=False):
+    result = _request('POST', '/rest/v1/rpc/studio_db',
+                      json={'operations': operations, 'preview': preview})
+    _raise_for_error(result)
+    return result.json()
+
+
+def get_storage_bucket(private=False):
+    if private:
+        return os.environ.get('SUPABASE_PRIVATE_BUCKET', 'casadafoto-galerias')
+    return os.environ.get('SUPABASE_STORAGE_BUCKET', 'casadafoto-uploads')
+
+
+def _object_path(filename, private):
+    if not filename or any(part in ('', '.', '..') for part in filename.split('/')):
+        raise ValueError('Caminho de arquivo inválido')
+    return f'{quote(get_storage_bucket(private), safe="")}/{quote(filename, safe="/")}'
+
+
+def upload_para_supabase_storage(file_bytes, filename, content_type=None, private=False):
     if not is_supabase_configured():
         return None
+    path = _object_path(filename, private)
+    content_type = content_type or mimetypes.guess_type(filename)[0] or 'application/octet-stream'
+    result = _request('POST', f'/storage/v1/object/{path}', data=file_bytes,
+                      headers={'Content-Type': content_type, 'x-upsert': 'false'})
+    _raise_for_error(result)
+    if private:
+        return PRIVATE_MARKER + filename
+    return f'{get_supabase_url()}/storage/v1/object/public/{path}'
 
-    url = get_supabase_url()
-    bucket = get_storage_bucket()
 
-    if not content_type:
-        content_type, _ = mimetypes.guess_type(filename)
-        if not content_type:
-            content_type = 'image/jpeg'
+def assinar_upload_supabase(filename, private=True):
+    path = _object_path(filename, private)
+    result = _request('POST', f'/storage/v1/object/upload/sign/{path}', json={},
+                      headers={'x-upsert': 'false'})
+    _raise_for_error(result)
+    return f'{get_supabase_url()}/storage/v1{result.json()["url"]}'
 
-    # Endpoint do Supabase Storage API para upload de objeto
-    # POST /storage/v1/object/<bucket>/<path>
-    url_upload = f"{url.rstrip('/')}/storage/v1/object/{bucket}/{filename}"
 
-    headers = get_auth_header()
-    headers['Content-Type'] = content_type
-    headers['x-upsert'] = 'true'
+def arquivo_supabase_existe(filename, private=True):
+    path = _object_path(filename, private)
+    result = _request('HEAD', f'/storage/v1/object/{path}')
+    if result.status_code in (400, 404):
+        return False
+    _raise_for_error(result)
+    return True
 
-    try:
-        res = requests.post(url_upload, headers=headers, data=file_bytes, timeout=10)
-        if res.status_code in (200, 201):
-            url_publica = f"{url.rstrip('/')}/storage/v1/object/public/{bucket}/{filename}"
-            return url_publica
-        
-        # Se bucket não existir, tenta criar automaticamente com permissão pública
-        if res.status_code == 404 or (res.status_code == 400 and 'Bucket not found' in res.text):
-            try:
-                url_create_bucket = f"{url.rstrip('/')}/storage/v1/bucket"
-                requests.post(url_create_bucket, headers=headers, json={"id": bucket, "name": bucket, "public": True}, timeout=6)
-                res2 = requests.post(url_upload, headers=headers, data=file_bytes, timeout=10)
-                if res2.status_code in (200, 201):
-                    return f"{url.rstrip('/')}/storage/v1/object/public/{bucket}/{filename}"
-            except Exception:
-                pass
 
-        print(f"[Supabase Storage] Erro {res.status_code}: {res.text}")
-        return None
-    except Exception as e:
-        print(f"[Supabase Storage] Exceção ao enviar arquivo: {e}")
-        return None
+def remover_arquivo_supabase(value):
+    from urllib.parse import unquote
+
+    public_prefix = f'{get_supabase_url()}/storage/v1/object/public/{get_storage_bucket()}/'
+    if value.startswith(PRIVATE_MARKER):
+        filename = value.removeprefix(PRIVATE_MARKER)
+        private = True
+    elif value.startswith(public_prefix):
+        filename = unquote(value.removeprefix(public_prefix))
+        private = False
+    else:
+        return
+    result = _request('DELETE', f'/storage/v1/object/{_object_path(filename, private)}')
+    if result.status_code != 404:
+        _raise_for_error(result)
+
+
+def resolver_arquivos_supabase(values, expires_in=3600):
+    paths = sorted({value.removeprefix(PRIVATE_MARKER) for value in values
+                    if value and value.startswith(PRIVATE_MARKER)})
+    if not paths:
+        return {}
+    bucket = quote(get_storage_bucket(private=True), safe='')
+    result = _request('POST', f'/storage/v1/object/sign/{bucket}',
+                      json={'paths': paths, 'expiresIn': expires_in})
+    _raise_for_error(result)
+    base_url = get_supabase_url()
+    return {
+        f'{PRIVATE_MARKER}{item["path"]}': f'{base_url}/storage/v1{item["signedURL"]}'
+        for item in result.json() if item.get('signedURL')
+    }
+
+
+def resolver_arquivo_supabase(value, expires_in=3600, download=False):
+    if not value or not value.startswith(PRIVATE_MARKER):
+        return value
+    url = resolver_arquivos_supabase([value], expires_in).get(value, '')
+    return f'{url}&download=' if url and download else url

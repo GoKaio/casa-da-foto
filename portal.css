@@ -3,26 +3,25 @@
    ============================================================================== */
 
 :root {
-  --bg-primary: #FAF7F2;
-  --bg-card: #FFFFFF;
-  --text-primary: #2a1d16;
-  --text-secondary: #65564c;
-  --accent-gold: #7b4933;
-  --accent-gold-hover: #643b2a;
-  --border-light: #e3d8cc;
+  --bg-primary: var(--studio-paper);
+  --bg-card: var(--surface);
+  --text-primary: var(--studio-ink);
+  --text-secondary: var(--studio-muted);
+  --accent-gold: var(--studio-accent);
+  --accent-gold-hover: var(--accent-hover);
+  --border-light: var(--studio-line);
   --status-pending-bg: #FEF3C7;
   --status-pending-text: #92400E;
   --status-done-bg: #D1FAE5;
   --status-done-text: #065F46;
   --danger-bg: #FEE2E2;
   --danger-text: #991B1B;
-  --radius-sm: 8px;
-  --radius-md: 14px;
-  --radius-lg: 20px;
-  --shadow-subtle: 0 4px 20px rgba(0, 0, 0, 0.05);
-  --shadow-hover: 0 10px 30px rgba(0, 0, 0, 0.09);
-  --font-serif: 'Cormorant Garamond', Georgia, serif;
-  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --radius-sm: var(--radius-control);
+  --radius-md: var(--radius-panel);
+  --radius-lg: var(--radius-dialog);
+  --shadow-subtle: var(--shadow-xs);
+  --shadow-hover: var(--shadow-md);
+  --font-serif: var(--font-display);
 }
 
 * {

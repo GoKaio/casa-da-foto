@@ -6,6 +6,15 @@ node_modules/
 .wrangler/
 scripts/
 schema.sql
-banco.db
+*.db
+*.db-shm
+*.db-wal
+.env*
+uploads/
+assets/clientes/
+assets/galerias/
+assets/uploads/
+test_*.py
+dist/
 *.pyc
 __pycache__/

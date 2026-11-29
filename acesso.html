@@ -7,7 +7,7 @@
   <link rel="icon" href="/assets/logo/logo.png" type="image/png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="/styles.css?v=estudio2">
+  <link rel="stylesheet" href="/styles.css">
 </head>
 <body class="auth-page studio-site">
   <main class="access-layout">
@@ -36,6 +36,12 @@
             <span>Gerenciar projetos e galerias</span>
           </a>
         </div>
+        <form class="access-form" id="formCodigoGaleria" method="post">
+          <label for="codigoGaleria">Código da galeria</label>
+          <input id="codigoGaleria" name="codigo" type="password" autocomplete="off" required>
+          <button class="studio-btn studio-btn-primary" type="submit">Abrir galeria pelo código</button>
+          <p role="status" class="access-feedback"></p>
+        </form>
       </div>
       <footer class="access-footer">
         <span>© Casa da Foto Studio</span>
@@ -43,6 +49,6 @@
       </footer>
     </section>
   </main>
-  <script src="/app.js?v=estudio2"></script>
+  <script src="/app.js"></script>
 </body>
 </html>

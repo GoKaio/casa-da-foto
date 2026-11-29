@@ -1,19 +1,18 @@
-"""
-Entrypoint Serverless Vercel - Casa da Foto Studio
-Consolida todas as rotas da API em 1 ÚNICA Serverless Function (Técnica do API Gateway Único),
-garantindo que o projeto nunca estoure o limite de 12 funções do plano Hobby da Vercel.
-"""
-
 import sys
-import os
+from pathlib import Path
+from urllib.parse import parse_qs
 
-# Adiciona o diretório raiz do projeto ao path de busca do Python
-ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if ROOT_DIR not in sys.path:
-    sys.path.insert(0, ROOT_DIR)
+ROOT = str(Path(__file__).resolve().parents[1])
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
 
-# Importa a aplicação Bottle (WSGI compatível)
-from server import app
+from server import app as studio
 
-# A Vercel detecta automaticamente a variável 'app' como uma aplicação WSGI padrão
-handler = app
+
+def app(environ, start_response):
+    if environ.get('PATH_INFO') in ('/api/index', '/api/index.py'):
+        query = parse_qs(environ.get('QUERY_STRING', ''))
+        path = query.get('_studio_route', [''])[-1]
+        if path.startswith(('/api/', '/uploads/')):
+            environ = {**environ, 'PATH_INFO': path}
+    return studio(environ, start_response)

@@ -64,7 +64,7 @@ async function startServer() {
   Endereço: http://${config.host}:${config.port}
   
   🔗 Rotas Principais:
-  - Portal do Cliente: http://${config.host}:${config.port}/portal/a1b2c3d4e5f67890abcdef1234567890
+  - Portal do Cliente: http://${config.host}:${config.port}/portal/<token>
   - API Base:          http://${config.host}:${config.port}/api
 =============================================================
     `);

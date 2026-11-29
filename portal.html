@@ -11,9 +11,9 @@
   <!-- Fontes de Luxo e Editorial -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="/portal.css?v=estudio2">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/portal.css">
 </head>
 <body>
 
@@ -28,7 +28,7 @@
         </div>
       </a>
       <div>
-        <span id="clientNameBadge" style="font-size: 0.85rem; font-weight: 600; color: var(--text-secondary);"></span>
+        <span id="clientNameBadge" class="text-semibold"></span>
       </div>
     </div>
   </header>
@@ -46,17 +46,17 @@
 
     <!-- Feedback de Carregamento -->
     <div id="loadingState" class="portal-state" role="status">
-      <p style="font-size: 1.1rem; font-weight: 500;">Carregando suas galerias...</p>
+      <p class="carregando-suas-galerias-description">Carregando suas galerias...</p>
     </div>
 
     <!-- Feedback de Erro -->
     <div id="errorState" class="portal-state" role="status" hidden>
-      <h2 style="font-family: var(--font-serif); font-size: 1.8rem; margin-bottom: 0.5rem;">Não foi possível abrir o portal</h2>
-      <p id="errorMessage" style="color: var(--text-secondary);">Não conseguimos localizar o seu portal com o token fornecido. Entre em contato com o estúdio.</p>
+      <h2 class="mb-sm nao-foi-possivel-abrir-o-heading">Não foi possível abrir o portal</h2>
+      <p id="errorMessage">Não conseguimos localizar o seu portal com o token fornecido. Entre em contato com o estúdio.</p>
     </div>
 
     <!-- Grade de Álbuns / Ensaios -->
-    <div class="albums-grid" id="albumsGrid" style="display: none;"></div>
+    <div class="albums-grid initially-hidden" id="albumsGrid"></div>
 
   </main>
 
@@ -94,6 +94,10 @@
 
       try {
         const response = await fetch(`/api/portal/${encodeURIComponent(token)}`);
+        if (response.status === 401) {
+          window.location.replace('/login-cliente.html');
+          return;
+        }
         const data = await response.json();
 
         if (!response.ok) {
@@ -109,7 +113,7 @@
         loadingEl.style.display = 'none';
 
         if (!albums || albums.length === 0) {
-          gridEl.innerHTML = '<p style="grid-column: 1/-1; text-align: center; color: var(--text-secondary); padding: 3rem;">Nenhum ensaio disponível no momento para este cliente.</p>';
+          gridEl.innerHTML = '<p class="studio-state gallery-empty">Nenhum ensaio disponível no momento para este cliente.</p>';
           gridEl.style.display = 'grid';
           return;
         }

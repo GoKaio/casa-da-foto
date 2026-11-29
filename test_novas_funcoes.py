@@ -1,150 +1,155 @@
-import urllib.request
-import json
 import base64
+from contextlib import closing
+from unittest.mock import patch
+
+from test_suite import ADMIN, PNG, studio
+
 
 def test_novas_funcionalidades():
-    base = 'http://127.0.0.1:8082'
-    print("Iniciando testes das NOVAS funcionalidades e botões...")
+    with studio() as client:
+        admin, owner, guest, visitor = client(), client(), client(), client()
+        admin.request('/api/auth/login-admin', 'POST', ADMIN)
+        pessoa = {'nome': 'Cliente de teste', 'email': 'cliente@example.test', 'login': 'cliente-teste',
+                  'telefone': '(65) 99999-2222', 'senha': 'senha-cliente-teste'}
+        conta = admin.request('/api/clientes', 'POST', pessoa, status=201)
+        cid = conta['id']
+        admin.request('/api/clientes', 'POST', pessoa, status=409)
+        assert owner.request('/api/auth/login-cliente', 'POST', pessoa)['galerias'] == []
+        first = admin.request('/api/projetos', 'POST',
+                              {'cliente_id': cid, 'tipo_ensaio': 'Família', 'limite_pacote': 1}, status=201)
+        second = admin.request('/api/galerias', 'POST',
+                               {'nome': 'Formatura', 'cliente_id': cid}, status=201)
+        other = admin.request('/api/projetos', 'POST',
+                              {'nome_cliente': pessoa['nome'], 'tipo_ensaio': 'Outro cliente'}, status=201)
+        a, b, c = (item['galeria_id'] for item in (first, second, other))
+        assert len({a, b, c}) == 3
 
-    def post_json(endpoint, data):
-        req = urllib.request.Request(base + endpoint, data=json.dumps(data).encode(), headers={'Content-Type':'application/json'})
-        return json.loads(urllib.request.urlopen(req).read().decode())
+        route = lambda gid: f'/api/galeria/{gid}'
+        vínculo = admin.request(route(a) + '/destinatarios', 'POST', {'cliente_id': cid}, status=201)
+        assert admin.request(route(a) + '/destinatarios')[0]['id'] == vínculo['id']
+        assert len(admin.request(route(a) + '/destinatarios')) == 1
+        assert admin.request('/api/clientes')['clientes'][0]['telefone'] == '65999992222'
 
-    def delete_req(endpoint):
-        req = urllib.request.Request(base + endpoint, method='DELETE')
-        return json.loads(urllib.request.urlopen(req).read().decode())
+        login = owner.request('/api/auth/login-cliente', 'POST',
+                              {'login': '65 99999-2222', 'senha': pessoa['senha']})
+        assert {g['id'] for g in login['galerias']} == {a, b}
+        assert login['user']['galeria_id'] in (a, b)
+        assert {g['id'] for g in owner.request('/api/auth/galerias')['galerias']} == {a, b}
+        assert owner.request(route(a))['pode_selecionar']
+        owner.request(route(c), status=404)
+        owner.request(f'/api/portal/conta/album/{c}', status=404)
+        owner.request('/api/galerias', status=403)
 
-    # 1. Teste de Pacotes API: Listar, Criar com foto Base64, e Deletar
-    pacotes_iniciais = json.loads(urllib.request.urlopen(base + '/api/site/pacotes').read().decode())
-    print(f"  [PASS] GET /api/site/pacotes: {len(pacotes_iniciais)} pacotes encontrados inicialmente.")
+        codigo = admin.request(route(a))['senha_galeria']
+        acesso = guest.request('/api/auth/acesso', 'POST', {'codigo': codigo})
+        assert [g['id'] for g in acesso['galerias']] == [a]
+        assert 'senha_galeria' not in guest.request(route(a))
+        guest.request(route(b), status=404)
+        visitor.request('/api/auth/acesso', 'POST', {'codigo': str(a)}, status=401)
+        assert admin.request(route(a) + '/upload-fotos/assinar', 'POST', {})['direto'] is False
 
-    # 1x1 png pixel in base64
-    dummy_img = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
-    novo_pacote_data = {
-        'titulo': 'Pacote Ensaio Premium Teste',
-        'subtitulo': 'Perfeito para famílias e formaturas',
-        'preco': 'R$ 650,00',
-        'descricao': 'Sessão completa em estúdio com fotos em alta resolução',
-        'duracao': '2 Horas',
-        'fotos_inclusas': '30 Fotos Editadas',
-        'destaque': True,
-        'imagem': dummy_img
-    }
+        boundary = 'teste-multipart-studio'
+        partes = []
+        for nome, dados in (('ensaio-01.png', PNG), ('ensaio-02.png', PNG), ('arquivo.txt', b'invalido')):
+            partes.append(
+                f'--{boundary}\r\nContent-Disposition: form-data; name="fotos"; filename="{nome}"\r\n\r\n'.encode()
+                + dados + b'\r\n'
+            )
+        payload = b''.join(partes) + f'--{boundary}--\r\n'.encode()
+        upload = admin.request(route(a) + '/upload-fotos', 'POST', payload, status=201,
+                               content_type=f'multipart/form-data; boundary={boundary}')
+        assert upload['count'] == 2 and upload['total_erros'] == 1
+        um, dois = upload['inseridas']
+        assert guest.request(um['arquivo']) == PNG
+        assert visitor.request(um['arquivo'], status=404)['ok'] is False
+        assert owner.request(route(a) + '/fotos')['totais']['total'] == 2
+        assert owner.request(route(b) + '/fotos')['fotos'] == []
 
-    add_res = post_json('/api/site/pacotes', novo_pacote_data)
-    assert add_res.get('success') is True, f"Falha ao criar pacote: {add_res}"
-    pacote_id = add_res.get('id')
-    assert pacote_id is not None, "ID do pacote não retornado"
-    print(f"  [PASS] POST /api/site/pacotes: Pacote criado com ID {pacote_id}")
+        status_um = route(a) + f"/fotos/{um['id']}/status"
+        status_dois = route(a) + f"/fotos/{dois['id']}/status"
+        assert owner.request(status_um, 'PUT', {'status': 'pacote', 'favoritada': True})['favoritada']
+        owner.request(status_dois, 'POST', {'status': 'pacote'}, status=409)
+        assert owner.request(status_dois, 'POST', {'status': 'extra'})['extra'] == 1
+        assert owner.request(route(a) + '/fotos')['fotos'][0]['favoritada']
+        owner.request(route(a) + '/enviar-selecao', 'POST',
+                      {'pacote_ids': [um['id'], dois['id']]}, status=409)
+        assert owner.request(route(a) + '/enviar-selecao', 'POST', {})['selecao_bloqueada']
+        owner.request(status_um, 'PUT', {'favoritada': False}, status=403)
+        assert not owner.request(route(b))['selecao_bloqueada']
+        assert admin.request(route(a) + '/selecionadas')['texto_windows'] == '"ensaio-01" OR "ensaio-02"'
 
-    # Verificar se o pacote criado possui imagem salva na pasta uploads/
-    pacotes_apos = json.loads(urllib.request.urlopen(base + '/api/site/pacotes').read().decode())
-    pacote_salvo = next((p for p in pacotes_apos if p['id'] == pacote_id), None)
-    assert pacote_salvo is not None, "Pacote criado não foi encontrado na listagem"
-    assert pacote_salvo['titulo'] == 'Pacote Ensaio Premium Teste'
-    assert 'uploads/' in pacote_salvo['imagem'] or pacote_salvo['imagem'].startswith('data:image/'), f"Imagem do pacote inválida: {pacote_salvo['imagem']}"
-    assert not pacote_salvo['imagem'].startswith('assets/'), f"ERRO: Imagem foi salva em assets!: {pacote_salvo['imagem']}"
-    print(f"  [PASS] Imagem do pacote salva corretamente (uploads/ ou data:image otimizado)")
+        admin.request(route(a) + '/liberar-ajustes', 'POST')
+        admin.request(route(a), 'PUT', {'prazo_selecao': '2000-01-01', 'horario_prazo': '23:59'})
+        assert owner.request(route(a))['prazo_expirado']
+        owner.request(status_um, 'PUT', {'favoritada': False}, status=403)
+        admin.request(route(a) + '/atividades', 'POST', {'titulo': 'Entrega preparada'})
+        assert admin.request(route(a) + '/atividades')
 
-    # Excluir pacote de teste
-    del_res = delete_req(f'/api/site/pacotes/{pacote_id}')
-    assert del_res.get('success') is True, f"Falha ao deletar pacote: {del_res}"
-    print(f"  [PASS] DELETE /api/site/pacotes/{pacote_id} funcionou perfeitamente")
+        link = 'https://drive.google.com/drive/folders/teste'
+        admin.request(route(a) + '/link-drive', 'PUT', {'link_drive': link})
+        assert owner.request(f'/api/entrega/{a}')['link_drive'] == ''
+        admin.request(route(a), 'PUT', {'permitir_download': 1, 'status_galeria': 'Pronta para entrega'})
+        entrega = owner.request(f'/api/entrega/{a}')
+        assert entrega['link_drive'] == link and entrega['download_disponivel']
+        download = entrega['fotos'][0]['download_url']
+        assert owner.request(download) == PNG and 'attachment' in owner.headers['Content-Disposition']
+        from db import get_connection
 
-    # 2. Teste de Atividades da Galeria
-    nova_ativ = post_json('/api/galeria/1/atividades', {
-        'usuario': 'Fotógrafo Pro',
-        'acao': 'Upload de fotos',
-        'detalhes': '5 fotos enviadas'
-    })
-    assert nova_ativ.get('success') is True, f"Falha ao criar atividade: {nova_ativ}"
-    print("  [PASS] POST /api/galeria/1/atividades funcionando")
+        with closing(get_connection()) as conn:
+            conn.execute('UPDATE galerias SET download_liberado_em=? WHERE id=?', ('2000-01-01T00:00:00-04:00', a))
+            conn.commit()
+        assert not owner.request(f'/api/entrega/{a}')['download_disponivel']
+        owner.request(download, status=403)
+        owner.request(f'/api/entrega/{c}', status=404)
+        admin.request(f'/api/entrega/{c + 10}', status=404)
 
-    # Verificar que lista de atividades da galeria retorna
-    req_ativs = urllib.request.urlopen(f'{base}/api/galeria/1/atividades')
-    ativs = json.loads(req_ativs.read().decode())
-    assert isinstance(ativs, list) and len(ativs) > 0, "Nenhuma atividade encontrada"
-    print(f"  [PASS] GET /api/galeria/1/atividades retornou {len(ativs)} atividades")
+        pacote = admin.request('/api/site/pacotes', 'POST',
+                               {'titulo': 'Ensaio', 'preco': 'R$ 500', 'image': base64.b64encode(PNG).decode()})
+        assert visitor.request('/api/site/pacotes')[0]['valor'] == 'R$ 500'
+        admin.request(f"/api/site/pacotes/{pacote['id']}", 'DELETE')
+        contato = visitor.request('/api/site/contato', 'POST', {
+            'nome': 'Contato de teste', 'email': 'contato@example.test',
+            'telefone': '65999999999', 'mensagem': 'Gostaria de agendar um ensaio.'
+        })
+        admin.request(f"/api/contatos/{contato['id']}", 'DELETE')
+        assert admin.request('/api/contatos') == []
 
-    # 3. Teste de Destinatários da Galeria (Adicionar e Deletar)
-    req_add_dest = post_json('/api/galeria/1/destinatarios', {
-        'nome': 'Destinatario Teste',
-        'email': 'teste_dest@exemplo.com'
-    })
-    assert req_add_dest.get('success') is True, f"Falha ao adicionar destinatario: {req_add_dest}"
-    dest_id = req_add_dest.get('id')
-    print(f"  [PASS] POST /api/galeria/1/destinatarios: ID {dest_id}")
+        admin.request(route(a), 'PUT', {'senha_galeria': ''})
+        guest.request(route(a), status=404)
+        admin.request(f'/api/clientes/{cid}', 'PUT', {'email': 'atualizado@example.test'})
+        assert {g['id'] for g in owner.request('/api/auth/galerias')['galerias']} == {a, b}
+        admin.request(f"/api/projetos/{other['projeto_id']}", 'DELETE')
+        assert len(admin.request('/api/galerias')) == 2
+        admin.request(f'/api/clientes/{cid}', 'DELETE')
+        assert owner.request('/api/auth/session')['user'] is None
+        assert len(admin.request('/api/galerias')) == 2
 
-    del_dest_res = delete_req(f'/api/galeria/1/destinatarios/{dest_id}')
-    assert del_dest_res.get('success') is True, f"Falha ao deletar destinatario: {del_dest_res}"
-    print(f"  [PASS] DELETE /api/galeria/1/destinatarios/{dest_id} executado com sucesso")
 
-    # 4. Teste de Exclusão de Mensagem de Contato
-    # Criar contato
-    contato_res = post_json('/api/site/contato', {
-        'nome': 'Cliente Dúvida',
-        'email': 'duvida@cliente.com',
-        'telefone': '11999999999',
-        'mensagem': 'Gostaria de saber disponibilidade'
-    })
-    assert contato_res.get('success') is True
-    contato_id = contato_res.get('id')
-    print(f"  [PASS] POST /api/site/contato: ID {contato_id}")
+def test_upload_assinado():
+    with studio() as client:
+        admin = client()
+        admin.request('/api/auth/login-admin', 'POST', ADMIN)
+        gid = admin.request('/api/galerias', 'POST', {'nome': 'Upload assinado'}, status=201)['id']
+        path = f'/api/galeria/{gid}/upload-fotos'
+        metadata = {'filename': 'ensaio.png', 'tamanho': len(PNG)}
+        with patch('server.is_supabase_configured', return_value=True), \
+             patch('server.assinar_upload_supabase', return_value='https://storage.example/teste') as sign, \
+             patch('server.arquivo_supabase_existe', side_effect=(False, True, True)), \
+             patch('server.resolver_arquivos_supabase', side_effect=lambda values: {
+                 value: 'https://storage.example/arquivo' for value in values if value
+             }):
+            signed = admin.request(path + '/assinar', 'POST', metadata)
+            assert signed['direto'] and signed['url'].startswith('https://')
+            sign.assert_called_once_with(signed['arquivo'])
+            confirmation = {'arquivo': signed['arquivo'], **metadata}
+            admin.request(path + '/confirmar', 'POST', confirmation, status=409)
+            first = admin.request(path + '/confirmar', 'POST', confirmation, status=201)
+            retried = admin.request(path + '/confirmar', 'POST', confirmation, status=201)
+            assert first['inseridas'] == retried['inseridas']
+            assert admin.request(f'/api/galeria/{gid}/fotos')['totais']['total'] == 1
 
-    del_contato_res = delete_req(f'/api/contatos/{contato_id}')
-    assert del_contato_res.get('success') is True, f"Falha ao deletar contato: {del_contato_res}"
-    print(f"  [PASS] DELETE /api/contatos/{contato_id} executado com sucesso")
-
-    # 5. Validação de Elementos nos Arquivos HTML Modificados
-    html_pacotes = urllib.request.urlopen(f'{base}/pacotes.html').read().decode('utf-8', errors='ignore')
-    assert 'id="gridPacotesSite"' in html_pacotes, 'Elemento #gridPacotesSite não encontrado em pacotes.html'
-    assert 'carregarPacotesSite' in urllib.request.urlopen(f'{base}/app.js').read().decode('utf-8', errors='ignore'), 'carregarPacotesSite não encontrado em app.js'
-    print("  [PASS] pacotes.html e app.js integrados para renderização dinâmica")
-
-    html_admin = urllib.request.urlopen(f'{base}/admin.html').read().decode('utf-8', errors='ignore')
-    assert 'formAddPacote' in html_admin, '#formAddPacote ausente em admin.html'
-    assert 'inputFotoPacoteUpload' in html_admin, '#inputFotoPacoteUpload ausente em admin.html'
-    assert 'listaPacotes' in html_admin, '#listaPacotes ausente em admin.html'
-    print("  [PASS] admin.html contém todos os controles de gerenciamento de pacotes")
-
-    # 6. Validação dos Redirecionamentos das páginas standalone de galeria
-    gal_pages = [
-        'galeria-acesso.html', 'galeria-atividades.html', 'galeria-clientes.html',
-        'galeria-dados.html', 'galeria-design.html', 'galeria-download.html',
-        'galeria-fotos.html', 'galeria-historico.html', 'galeria-prazo.html',
-        'galeria-selecao.html'
-    ]
-    for gp in gal_pages:
-        content = urllib.request.urlopen(f'{base}/{gp}').read().decode('utf-8', errors='ignore')
-        assert 'galeria-config.html' in content, f'Redirecionamento não encontrado em {gp}'
-    print("  [PASS] Todas as 10 páginas galeria-*.html redirecionam para galeria-config.html com preservação de estado")
-
-    # 12. Página de Entrega de Fotos e Botão Google Drive
-    entrega_html = urllib.request.urlopen(f'{base}/entrega.html').read().decode('utf-8', errors='ignore')
-    assert 'btnBaixarDrive' in entrega_html, 'Botão de download do Google Drive não encontrado em entrega.html'
-    assert 'Google Drive' in entrega_html, 'Menção ao Google Drive não encontrada em entrega.html'
-    print("  [PASS] Página de entrega entrega.html carregada com botão de download do Google Drive")
-
-    # 13. API de Entrega e Atualização do Link do Google Drive
-    test_link_drive = "https://drive.google.com/drive/folders/testFolder123?usp=sharing"
-    req_drive = urllib.request.Request(
-        f'{base}/api/galeria/1/link-drive',
-        data=json.dumps({'link_drive': test_link_drive}).encode('utf-8'),
-        headers={'Content-Type': 'application/json'},
-        method='PUT'
-    )
-    res_drive = urllib.request.urlopen(req_drive)
-    d_drive = json.loads(res_drive.read().decode('utf-8'))
-    assert d_drive.get('success') is True, 'Falha ao salvar link do Drive'
-
-    req_ent = urllib.request.urlopen(f'{base}/api/entrega/1')
-    d_ent = json.loads(req_ent.read().decode('utf-8'))
-    assert d_ent.get('success') is True, 'Falha ao obter dados da entrega'
-    assert d_ent.get('link_drive') == test_link_drive, 'Link do Drive não confere na API de entrega'
-    print(f"  [PASS] API /api/entrega/1 e /api/galeria/1/link-drive validados com sucesso (Link: {d_ent.get('link_drive')})")
-
-    print("\nTODOS OS NOVOS TESTES FORAM CONCLUÍDOS COM 100% DE SUCESSO!")
 
 if __name__ == '__main__':
     test_novas_funcionalidades()
-
+    test_upload_assinado()
+    print('test_novas_funcoes: OK')
