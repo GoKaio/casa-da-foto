@@ -90,6 +90,10 @@ def test_suite():
             b'.selection-top-section', b'.proofing-section', b'.summary-card',
         ))
         assert visitor.request('/api/site/fotos', rewrite=False) == []
+        with patch.dict(os.environ, {'VERCEL_ENV': 'production'}):
+            unavailable = visitor.request('/api/auth/login-fotografo', 'POST',
+                                          {'email': 'foto@example.test', 'senha': 'senha-teste'}, status=503)
+            assert not unavailable['ok'] and 'Banco de dados indisponível' in unavailable['error']
         for route in ('fotos', 'categorias', 'pacotes'):
             assert visitor.request(f'/api/site/{route}') == []
         assert not visitor.request('/api/galerias', status=401)['ok']

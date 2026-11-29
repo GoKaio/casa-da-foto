@@ -21,6 +21,10 @@ _init_lock = Lock()
 _INSERT = re.compile(r'^INSERT\s+INTO\s+(\w+)\s*\(([^)]+)\)\s*VALUES\s*\(', re.I)
 
 
+class DatabaseUnavailable(RuntimeError):
+    pass
+
+
 def is_serverless_env():
     return any(os.environ.get(name) for name in (
         'VERCEL', 'VERCEL_ENV', 'AWS_LAMBDA_FUNCTION_NAME', 'LAMBDA_TASK_ROOT',
@@ -278,9 +282,14 @@ def get_connection(skip_init: bool = False):
     if url:
         import psycopg2
 
-        return PostgresConnection(psycopg2.connect(url, connect_timeout=10))
+        try:
+            return PostgresConnection(psycopg2.connect(url, connect_timeout=10))
+        except (psycopg2.OperationalError, psycopg2.ProgrammingError):
+            raise DatabaseUnavailable('Falha ao conectar por DATABASE_URL ou SUPABASE_DB_URL.') from None
     if is_supabase_configured():
         return SupabaseConnection()
+    if os.getenv('VERCEL_ENV') in ('production', 'preview'):
+        raise DatabaseUnavailable('Nenhum banco persistente configurado na Vercel.')
 
     source = get_db_file()
     with _init_lock:

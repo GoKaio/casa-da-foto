@@ -29,7 +29,7 @@ try:
 except ImportError:
     pass
 
-from db import (get_connection, init_db, verificar_senha, hash_senha, get_site_textos,
+from db import (DatabaseUnavailable, get_connection, init_db, verificar_senha, hash_senha, get_site_textos,
                 update_site_textos, is_serverless_env, lock_galeria)
 from supabase_client import (PRIVATE_MARKER, SupabaseError, arquivo_supabase_existe,
                              assinar_upload_supabase, is_supabase_configured,
@@ -2546,8 +2546,8 @@ def error_handler_500(err):
         return json_response({'error': 'Os dados foram alterados. Atualize a página e tente novamente.'}, 409)
     if isinstance(error, sqlite3.IntegrityError):
         return json_response({'error': 'Os dados conflitam com um registro existente.'}, 409)
-    if isinstance(error, SupabaseError):
-        return json_response({'error': 'O serviço de dados está indisponível.'}, 503)
+    if isinstance(error, (DatabaseUnavailable, SupabaseError)):
+        return json_response({'error': 'Banco de dados indisponível. Tente novamente mais tarde.'}, 503)
     log_error('backend', str(error or 'Erro interno'), str(err.traceback or ''), request.path)
     return json_response({'error': 'Ocorreu um erro interno no servidor.'}, 500)
 
