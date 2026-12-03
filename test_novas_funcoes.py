@@ -72,6 +72,15 @@ def test_novas_funcionalidades():
         assert prova['totais']['total'] == 2
         preview = prova['fotos'][0]['arquivo']
         assert guest.request(preview).startswith(b'\xff\xd8\xff')
+        etag = guest.headers['Etag']
+        assert 'private' in guest.headers['Cache-Control'] and 'no-cache' in guest.headers['Cache-Control']
+        conditional = {'HTTP_IF_NONE_MATCH': etag}
+        with patch('server.build_photo_preview', side_effect=AssertionError('A prévia já está no cache')):
+            assert guest.request(preview, status=304, headers=conditional) == b''
+            visitor.request(preview, status=401, headers=conditional)
+        admin.request(route(a), 'PUT', {'marca_dagua': 0})
+        guest.request(preview, headers=conditional)
+        assert guest.headers['Etag'] != etag
         visitor.request(preview, status=401)
         assert owner.request(route(b) + '/fotos')['fotos'] == []
 
@@ -135,7 +144,9 @@ def test_novas_funcionalidades():
         assert admin.request('/api/contatos') == []
 
         admin.request(route(a), 'PUT', {'senha_galeria': ''})
-        guest.request(route(a), status=404)
+        guest.request(preview, status=404, headers=conditional)
+        admin.request(route(a) + f"/fotos/{dois['id']}", 'DELETE')
+        admin.request(dois['arquivo'], status=404)
         admin.request(f'/api/clientes/{cid}', 'PUT', {'email': 'atualizado@example.test'})
         assert {g['id'] for g in owner.request('/api/auth/galerias')['galerias']} == {a, b}
         admin.request(f"/api/projetos/{other['projeto_id']}", 'DELETE')

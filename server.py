@@ -240,7 +240,7 @@ def set_security_headers():
     # XSS Protection (para browsers legados)
     response.headers['X-XSS-Protection'] = '1; mode=block'
     # Controle de cache para dados sensíveis
-    if request.path.startswith('/api/'):
+    if request.path.startswith('/api/') and not response.get_header('Cache-Control'):
         response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, private'
         response.headers['Pragma'] = 'no-cache'
     # Content Security Policy
@@ -1419,6 +1419,27 @@ def api_foto_prova(galeria_id, foto_id):
     if not row or not private_proof_source(row['arquivo']):
         return json_response({'error': 'Prévia não encontrada.'}, 404)
     value = row['arquivo']
+    etag = None
+    if gallery_file_name(galeria_id, value):
+        version = f"proof-v1:{value}:{row['marca_dagua']}"
+        etag = '"' + hashlib.sha256(version.encode()).hexdigest() + '"'
+        if request.headers.get('If-None-Match') == etag:
+            response.status = 304
+    if response.status_code != 304:
+        preview = build_photo_preview(value, row['marca_dagua'])
+        if preview is None:
+            return json_response({'error': 'A prévia desta foto está indisponível.'}, 404)
+        response.content_type = 'image/jpeg'
+    else:
+        preview = b''
+    if etag:
+        response.set_header('ETag', etag)
+        response.set_header('Cache-Control', 'private, no-cache, must-revalidate')
+        response.set_header('Vary', 'Origin, Cookie')
+    return preview
+
+
+def build_photo_preview(value, watermark):
     try:
         if value.startswith(('/uploads/', 'uploads/')):
             filename = value.rsplit('/', 1)[-1]
@@ -1434,7 +1455,7 @@ def api_foto_prova(galeria_id, foto_id):
             img = ImageOps.exif_transpose(original)
             img.thumbnail((1440, 1440))
             img = img.convert('RGB')
-        if row['marca_dagua']:
+        if watermark:
             draw = ImageDraw.Draw(img)
             font = ImageFont.load_default(size=max(10, min(img.size) // 17))
             draw.text((img.width // 2, img.height // 2), 'CASA DA FOTO', font=font, anchor='mm',
@@ -1442,8 +1463,7 @@ def api_foto_prova(galeria_id, foto_id):
         output = BytesIO()
         img.save(output, 'JPEG', quality=78, optimize=True)
     except (OSError, ValueError, UnidentifiedImageError, Image.DecompressionBombError):
-        return json_response({'error': 'A prévia desta foto está indisponível.'}, 404)
-    response.content_type = 'image/jpeg'
+        return None
     return output.getvalue()
 
 
@@ -1457,6 +1477,15 @@ def photo_filename(filename):
 
 def new_photo_key(galeria_id, ext):
     return f'gal_{galeria_id}_{uuid.uuid4().hex}{ext}'
+
+
+def gallery_file_name(galeria_id, arquivo):
+    if not arquivo or not arquivo.startswith((PRIVATE_MARKER, '/uploads/', 'uploads/')):
+        return None
+    name = arquivo.removeprefix(PRIVATE_MARKER).removeprefix('/uploads/').removeprefix('uploads/')
+    stem, ext = os.path.splitext(name)
+    if ext in PHOTO_EXTENSIONS and re.fullmatch(rf'gal_{galeria_id}_[0-9a-f]{{32}}', stem):
+        return name
 
 
 def photo_is_valid(content, ext):
@@ -1619,15 +1648,13 @@ def api_delete_foto_galeria(galeria_id, foto_id):
 
 
 def remove_gallery_file(galeria_id, arquivo):
-    if not arquivo:
-        return
-    name = arquivo.removeprefix(PRIVATE_MARKER).removeprefix('/uploads/')
-    if not re.fullmatch(rf'gal_{galeria_id}_[0-9a-f]{{32}}\.(?:jpg|jpeg|png|webp|gif)', name):
+    name = gallery_file_name(galeria_id, arquivo)
+    if not name:
         return
     try:
         if arquivo.startswith(PRIVATE_MARKER):
             remover_arquivo_supabase(arquivo)
-        elif arquivo.startswith('/uploads/'):
+        else:
             os.unlink(os.path.join(UPLOAD_DIR, name))
     except (SupabaseError, OSError):
         log_error('backend', 'Falha ao remover imagem excluída', name, request.path)

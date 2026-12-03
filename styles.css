@@ -5832,6 +5832,9 @@ html, body {
 .export-refresh { gap: .4rem; }
 .export-panel { background: #FFFDF9; border: 2px solid #C4A482; }
 .gallery-upload-panel { border: 1.5px dashed #C4A482; }
+.gallery-upload-options { display: grid; gap: var(--space-xs); }
+.gallery-upload-options label { display: flex; align-items: center; gap: var(--space-xs); font-weight: 650; }
+.gallery-upload-options p { margin: 0; font-size: var(--text-caption); }
 .asset-upload-fields { min-width: min(100%, 280px); }
 .login-image-preview { padding: var(--space-sm); border-radius: var(--radius-panel); border: 1px solid var(--line-strong); width: 170px; height: 125px; overflow: hidden; }
 .studio-logo-preview { border-radius: var(--radius-panel); border: 1px solid var(--line-strong); min-width: min(100%, 170px); }

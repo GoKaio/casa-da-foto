@@ -315,21 +315,26 @@
                     <span class="gallery-upload-icon">☁️</span>
                     <div>
                       <strong class="block text-dark subir-fotos-para-a-galeria-label">Subir Fotos para a Galeria do Cliente</strong>
-                      <span class="text-muted como-o-cliente-vera-a-caption">Selecione fotos do ensaio diretamente do seu computador (JPG, PNG ou WEBP)</span>
+                      <span class="text-muted como-o-cliente-vera-a-caption">Selecione imagens JPG, JFIF, PNG, WebP ou GIF.</span>
                     </div>
                   </div>
                   <div>
                     <input type="file" id="inputUploadFotosGaleria" multiple accept=".jpg,.jpeg,.jfif,.png,.webp,.gif" onchange="uploadFotosParaGaleria(this)" class="initially-hidden">
-                    <button type="button" class="btn-salvar-admin nowrap gallery-upload-button" onclick="document.getElementById('inputUploadFotosGaleria').click()">
+                    <button type="button" id="btnSelecionarFotosGaleria" class="btn-salvar-admin nowrap gallery-upload-button" onclick="document.getElementById('inputUploadFotosGaleria').click()">
                       + Selecionar Fotos do PC
                     </button>
                   </div>
                 </div>
 
+                <div class="gallery-upload-options">
+                  <label><input type="checkbox" id="otimizarFotosGaleria" checked aria-describedby="ajudaOtimizarFotos"> Economizar espaço</label>
+                  <p id="ajudaOtimizarFotos" class="text-muted">Reduz os JPEGs pesados para até 3.200 px no lado maior antes do envio. A versão leve será usada na entrega. Desmarque para enviar o original.</p>
+                </div>
+
                 <!-- Barra de Progresso do Upload -->
                 <div id="progressUploadGaleria" class="initially-hidden white-surface">
                   <div class="flex space-between text-bold progress-upload-galeria-group-2">
-                    <span id="txtUploadGaleriaStatus">Enviando fotos para a galeria...</span>
+                    <span id="txtUploadGaleriaStatus" role="status">Enviando fotos para a galeria...</span>
                     <span id="txtUploadGaleriaPorcentagem">0%</span>
                   </div>
                   <div class="rounded-pill progress-upload-galeria-group">

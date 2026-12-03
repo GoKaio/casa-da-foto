@@ -98,6 +98,46 @@ function studioJson(method, data) {
   };
 }
 
+async function compactarFotoJpeg(file, maxEdge = 3200, targetBytes = 2 * 1024 * 1024) {
+  if (!/\.(?:jpe?g|jfif)$/i.test(file.name) || file.size <= 512 * 1024) return file;
+  const url = URL.createObjectURL(file);
+  const image = new Image();
+  const canvas = document.createElement('canvas');
+  try {
+    image.src = url;
+    await image.decode();
+    const longEdge = Math.max(image.naturalWidth, image.naturalHeight);
+    for (const edge of [maxEdge, Math.round(maxEdge * .7)]) {
+      const scale = Math.min(1, edge / longEdge);
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      const context = canvas.getContext('2d', { alpha: false });
+      if (!context) throw new Error('Não foi possível preparar esta imagem.');
+      context.imageSmoothingQuality = 'high';
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      for (const quality of [.85, .72, .62]) {
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+        if (blob?.type === 'image/jpeg' && blob.size > 0 && blob.size <= targetBytes) {
+          return blob.size < file.size ? new File([blob], file.name, { type: 'image/jpeg' }) : file;
+        }
+      }
+    }
+    if (file.size <= targetBytes) return file;
+    throw new Error('Não foi possível gerar uma versão leve desta foto.');
+  } finally {
+    canvas.width = canvas.height = 1;
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function uploadCapaLeve(file) {
+  const image = await compactarFotoJpeg(file, 1600, 1024 * 1024);
+  if (image.size > 4 * 1024 * 1024) throw new Error('Use uma imagem de capa de até 4 MiB ou exporte em JPEG.');
+  const body = new FormData();
+  body.append('file', image, image.name);
+  return studioRequest('/api/upload', { method: 'POST', body });
+}
+
 async function preencherClientes(select, emptyLabel) {
   const { clientes } = await studioRequest('/api/clientes');
   select.replaceChildren(new Option(clientes.length ? emptyLabel : 'Nenhum cliente cadastrado', ''));
@@ -1179,35 +1219,23 @@ document.addEventListener('DOMContentLoaded', async () => {
   let galConfigId = targetGalId;
   window.galConfigId = galConfigId;
 
-  window.uploadNovaCapaGaleria = function(event) {
+  window.uploadNovaCapaGaleria = async function(event) {
     const file = event.target.files && event.target.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async function(e) {
-      const base64 = e.target.result;
+    const id = galConfigId;
+    if (!file || !id) return;
+    event.target.disabled = true;
+    try {
+      const upload = await uploadCapaLeve(file);
+      await studioRequest(`/api/galeria/${id}`, studioJson('PUT', { foto_capa: upload.url }));
       const imgPreview = document.getElementById('imgPreviewCapaDesign');
-      if (imgPreview) imgPreview.src = base64;
-      showToast('Enviando e definindo foto de capa...');
-      try {
-        const upRes = await fetch('/api/upload', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ image: base64 })
-        });
-        const upData = await upRes.json();
-        const capaUrl = (upData.success && upData.url) ? upData.url : base64;
-
-        await fetch(`/api/galeria/${galConfigId}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ foto_capa: capaUrl })
-        });
-        showToast('✓ Foto de capa da galeria atualizada com sucesso!');
-      } catch (err) {
-        showToast('Erro ao atualizar foto de capa.', 'error');
-      }
-    };
-    reader.readAsDataURL(file);
+      if (imgPreview && id === galConfigId) imgPreview.src = upload.url;
+      showToast('Foto de capa atualizada.');
+    } catch (error) {
+      showToast(error.message, 'error');
+    } finally {
+      event.target.disabled = false;
+      event.target.value = '';
+    }
   };
 
   // ── GESTÃO DE CATEGORIAS DA GALERIA ──
@@ -1597,6 +1625,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       const filesParaUpload = arquivosValidos;
       input.disabled = true;
+      const uploadButton = document.getElementById('btnSelecionarFotosGaleria');
+      const optimizeOption = document.getElementById('otimizarFotosGaleria');
+      const optimize = optimizeOption.checked;
+      uploadButton.disabled = optimizeOption.disabled = true;
 
       const progressBox = document.getElementById('progressUploadGaleria');
       const bar = document.getElementById('barUploadGaleria');
@@ -1609,21 +1641,25 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (statusTxt) statusTxt.textContent = `Preparando ${filesParaUpload.length} foto(s)…`;
 
       let totalSucesso = 0;
+      let bytesSaved = 0;
       const erros = [];
 
       for (let i = 0; i < filesParaUpload.length; i++) {
-        const file = filesParaUpload[i];
+        const original = filesParaUpload[i];
         const pct = Math.round(((i) / filesParaUpload.length) * 100);
         if (bar) bar.style.width = `${Math.max(8, pct)}%`;
         if (pctTxt) pctTxt.textContent = `${Math.max(8, pct)}%`;
-        if (statusTxt) statusTxt.textContent = `Enviando ${i + 1} de ${filesParaUpload.length} (${file.name})…`;
+        if (statusTxt) statusTxt.textContent = `Preparando ${i + 1} de ${filesParaUpload.length} (${original.name})…`;
 
         try {
+          const file = optimize ? await compactarFotoJpeg(original) : original;
+          if (file.size > 20 * 1024 * 1024) throw new Error('O arquivo excede o limite de 20 MiB por foto.');
           const path = `/api/galeria/${id}/upload-fotos`;
           const upload = await studioRequest(`${path}/assinar`, studioJson('POST', {
             filename: file.name, tamanho: file.size
           }));
 
+          if (statusTxt) statusTxt.textContent = `Enviando ${i + 1} de ${filesParaUpload.length} (${file.name})…`;
           let data;
           if (upload.direto) {
             await new Promise((resolve, reject) => {
@@ -1635,6 +1671,8 @@ document.addEventListener('DOMContentLoaded', async () => {
               request.timeout = 120000;
               request.onload = () => {
                 if (request.status >= 200 && request.status < 300) resolve();
+                else if (request.status === 413) reject(new Error('O arquivo ultrapassou o limite do armazenamento.'));
+                else if (request.status === 507) reject(new Error('O armazenamento não tem espaço suficiente.'));
                 else reject(new Error(`Armazenamento recusou o envio (HTTP ${request.status}).`));
               };
               request.onerror = request.ontimeout = () => reject(new Error('Falha na conexão com o armazenamento.'));
@@ -1649,24 +1687,24 @@ document.addEventListener('DOMContentLoaded', async () => {
             data = await studioRequest(path, { method: 'POST', body: formData });
           }
           totalSucesso += data.inseridas?.length ?? 1;
+          bytesSaved += original.size - file.size;
         } catch (error) {
-          erros.push(`${file.name}: ${error.message}`);
+          erros.push(`${original.name}: ${error.message}`);
         }
       }
 
       if (bar) bar.style.width = '100%';
       if (pctTxt) pctTxt.textContent = '100%';
-      const resultado = `${totalSucesso} foto(s) enviada(s)${erros.length ? ` e ${erros.length} com erro` : ''}.`;
+      const saved = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 }).format(bytesSaved / 1024 ** 2);
+      const resultado = `${totalSucesso} foto(s) enviada(s)${erros.length ? ` e ${erros.length} com erro` : ''}.` +
+        (bytesSaved >= 0.1 * 1024 ** 2 ? ` ${saved} MiB economizados.` : '');
       if (statusTxt) statusTxt.textContent = erros.length ? `${resultado} ${erros[0]}` : resultado;
       showToast(erros.length ? `${resultado} ${erros[0]}` : resultado, erros.length ? 'error' : 'success');
 
-      setTimeout(() => {
-        if (progressBox) progressBox.style.display = 'none';
-      }, 2500);
-
       input.value = '';
       input.disabled = false;
-      if (id === galConfigId && typeof window.carregarFotosGaleriaConfig === 'function') {
+      uploadButton.disabled = optimizeOption.disabled = false;
+      if (totalSucesso && id === galConfigId && typeof window.carregarFotosGaleriaConfig === 'function') {
         window.carregarFotosGaleriaConfig();
       }
     };
@@ -1730,7 +1768,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         return `
           <div class="admin-photo-card" style="position: relative;">
             <div style="position: relative; height: 120px; overflow: hidden; background: #EFE6DC;">
-              <img src="${escapeHtml(f.arquivo)}" alt="${escapeHtml(f.numero)}" style="width: 100%; height: 100%; object-fit: cover; cursor: pointer;" onclick="abrirLightbox(${htmlArgs(f.arquivo, f.numero)})" onerror="this.onerror=null; this.src='assets/logo/logo.png';">
+              <img src="${escapeHtml(f.arquivo)}" alt="${escapeHtml(f.numero)}" loading="lazy" decoding="async" style="width: 100%; height: 100%; object-fit: cover; cursor: pointer;" onclick="abrirLightbox(${htmlArgs(f.arquivo, f.numero)})" onerror="this.onerror=null; this.src='assets/logo/logo.png';">
               <div class="watermark-overlay" style="opacity: 0.25;"></div>
               ${tagCapa}
             </div>
@@ -3158,26 +3196,20 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
   };
 
   // Modal para "+ Novo projeto"
-  window.capaBase64Temp = null;
   window.previewCapaNovoProjeto = function(event) {
     const file = event.target.files && event.target.files[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = function(e) {
-      window.capaBase64Temp = e.target.result;
-      const previewWrap = document.getElementById('novoProjCapaPreviewWrap');
-      const previewImg = document.getElementById('novoProjCapaPreviewImg');
-      const nomeSpan = document.getElementById('novoProjCapaNome');
-      if (previewImg) previewImg.src = e.target.result;
-      if (previewWrap) previewWrap.style.display = 'flex';
-      if (nomeSpan) nomeSpan.textContent = file.name;
-    };
-    reader.readAsDataURL(file);
+    const previewImg = document.getElementById('novoProjCapaPreviewImg');
+    if (previewImg.src.startsWith('blob:')) URL.revokeObjectURL(previewImg.src);
+    const url = URL.createObjectURL(file);
+    previewImg.onload = previewImg.onerror = () => URL.revokeObjectURL(url);
+    previewImg.src = url;
+    document.getElementById('novoProjCapaPreviewWrap').style.display = 'flex';
+    document.getElementById('novoProjCapaNome').textContent = file.name;
   };
 
   // Modal para "+ Novo projeto" e Galeria com Foto de Capa
   window.abrirModalNovoProjeto = async function(clienteId) {
-    window.capaBase64Temp = null;
     let modal = document.getElementById('appModalNovoProjeto');
     if (!modal) {
       modal = document.createElement('div');
@@ -3309,8 +3341,9 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
     let foto_capa = 'assets/logo/logo.png';
 
     try {
-      if (window.capaBase64Temp) {
-        const upload = await studioRequest('/api/upload', studioJson('POST', { image: window.capaBase64Temp }));
+      const cover = document.getElementById('novoProjCapaFile')?.files?.[0];
+      if (cover) {
+        const upload = await uploadCapaLeve(cover);
         foto_capa = upload.url;
       }
 
@@ -3349,7 +3382,6 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
         showToast(`✓ Projeto e Galeria de "${nome}" cadastrados com sucesso!`);
         const modal = document.getElementById('appModalNovoProjeto');
         if (modal) modal.style.display = 'none';
-        window.capaBase64Temp = null;
 
         // Reset dos filtros de busca e abas do Kanban para garantir visibilidade imediata
         const selTab = document.querySelector('.kanban-tab-item[data-tab="todos"], .kanban-tab-item[data-tab="novos"]');
