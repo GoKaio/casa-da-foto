@@ -196,6 +196,38 @@ CREATE INDEX IF NOT EXISTS idx_site_fotos_cat ON site_fotos(categoria_nome);
 CREATE INDEX IF NOT EXISTS idx_audit_ip ON audit_log(ip);
 CREATE INDEX IF NOT EXISTS idx_error_log_criado ON error_log(criado_em);
 
+ALTER TABLE galerias ADD COLUMN IF NOT EXISTS modo_selecao TEXT NOT NULL DEFAULT 'pacote';
+ALTER TABLE galerias ADD COLUMN IF NOT EXISTS minimo_pacote INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE galerias ADD COLUMN IF NOT EXISTS cor_destaque TEXT NOT NULL DEFAULT '#74442f';
+ALTER TABLE galerias ADD COLUMN IF NOT EXISTS proporcao_fotos TEXT NOT NULL DEFAULT '4:3';
+ALTER TABLE galerias ADD COLUMN IF NOT EXISTS pedido_extras_centavos BIGINT;
+ALTER TABLE fotos ADD COLUMN IF NOT EXISTS nome_arquivo TEXT;
+
+CREATE TABLE IF NOT EXISTS foto_comentarios (
+    id SERIAL PRIMARY KEY,
+    foto_id INTEGER NOT NULL REFERENCES fotos(id) ON DELETE CASCADE,
+    autor TEXT NOT NULL,
+    texto TEXT NOT NULL,
+    criado_em TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_foto_comentarios_foto ON foto_comentarios(foto_id, id);
+
+CREATE TABLE IF NOT EXISTS galeria_presets (
+    id SERIAL PRIMARY KEY,
+    nome TEXT UNIQUE NOT NULL,
+    configuracao TEXT NOT NULL
+);
+
+ALTER TABLE foto_comentarios ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE foto_comentarios FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE foto_comentarios TO service_role;
+GRANT USAGE, SELECT ON SEQUENCE foto_comentarios_id_seq TO service_role;
+
+ALTER TABLE galeria_presets ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE galeria_presets FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE galeria_presets TO service_role;
+GRANT USAGE, SELECT ON SEQUENCE galeria_presets_id_seq TO service_role;
+
 ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS telefone VARCHAR(50);
 ALTER TABLE usuarios ALTER COLUMN login TYPE VARCHAR(150);
 ALTER TABLE destinatarios ADD COLUMN IF NOT EXISTS cliente_id INTEGER REFERENCES usuarios(id) ON DELETE CASCADE;

@@ -3,3 +3,4 @@ bcrypt
 python-dotenv
 requests
 psycopg2-binary
+Pillow>=11.3

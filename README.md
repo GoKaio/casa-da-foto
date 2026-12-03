@@ -12,6 +12,13 @@ Com as variáveis do Supabase vazias, o SQLite cria o esquema na primeira execu�
 
 Entre em `/admin-login.html` para cadastrar fotógrafos e clientes. Vincule clientes a novos ensaios pelo painel ou na aba Clientes de cada galeria. A conta do cliente mostra os ensaios vinculados em `/login-cliente.html`. Use `/acesso.html` com o código individual para compartilhar um único ensaio. O estúdio controla a liberação e o prazo de download na aba Download. O link do Drive pode apontar para os arquivos finais organizados pelo estúdio.
 
+## Prova e entrega
+
+- Na aba Seleção, escolha o modo livre ou configure o mínimo e a quantidade incluída. O sistema classifica as fotos acima do pacote como extras e registra o valor aprovado na revisão, quando exigida. O pedido aprovado é registrado para o estúdio tratar a cobrança.
+- Na aba Design, salve e reutilize presets com as regras e a aparência da galeria. A aba Fotos mostra os comentários, e a aba Seleção exporta os nomes para busca e para arquivo TXT. Registros antigos sem o nome original usam o título disponível no banco.
+- Novos uploads preservam os bytes originais. A prova usa uma prévia menor para arquivos no armazenamento do estúdio e aplica a marca d’água quando habilitada. Ative o download e mude o status para Pronta para entrega ou Finalizada para disponibilizar os originais.
+- O ZIP é montado no navegador para que os originais não passem juntos por uma função da Vercel. Navegadores sem gravação direta em disco têm limite de 512 MiB por lote. Fotos legadas em URLs de terceiros dependem das permissões do servidor de origem.
+
 ## Produção na Vercel
 
 1. Aplique [supabase_schema.sql](supabase_schema.sql) no editor SQL do Supabase. O arquivo cria as tabelas, aplica migrações aditivas e prepara dois buckets. Revise o acesso a mídias antigas que ainda estejam em buckets públicos.

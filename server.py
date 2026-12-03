@@ -15,11 +15,14 @@ import base64
 import uuid
 import tempfile
 import hmac
+from io import BytesIO
 from contextlib import closing
 from datetime import datetime, time as clock_time, timedelta, timezone
+from urllib.parse import quote
 from collections import defaultdict
 from functools import wraps
 from bottle import Bottle, request, response, static_file, run, abort, HTTPResponse, BaseRequest
+from PIL import Image, ImageDraw, ImageFont, ImageOps, UnidentifiedImageError
 BaseRequest.MEMFILE_MAX = 50 * 1024 * 1024  # 50 MB (permite uploads de fotos e logos em alta resolução)
 
 # Carrega variáveis de ambiente (.env se existir, caso contrário usa padrões)
@@ -32,7 +35,7 @@ except ImportError:
 from db import (DatabaseUnavailable, get_connection, init_db, verificar_senha, hash_senha, get_site_textos,
                 update_site_textos, is_serverless_env, lock_galeria)
 from supabase_client import (PRIVATE_MARKER, SupabaseError, arquivo_supabase_existe,
-                             assinar_upload_supabase, is_supabase_configured,
+                             assinar_upload_supabase, get_supabase_url, is_supabase_configured, ler_imagem_supabase,
                              remover_arquivo_supabase, resolver_arquivo_supabase,
                              resolver_arquivos_supabase, upload_para_supabase_storage)
 
@@ -293,11 +296,11 @@ def before_request_hook():
                 return
         halt_json('Sessão expirada. Entre novamente.', 401)
     if user['tipo'] in ('cliente', 'galeria'):
-        match = re.fullmatch(r'/api/galeria/(\d+)(/fotos)?|/api/entrega/(\d+)(?:/fotos/\d+/download)?', path)
+        match = re.fullmatch(r'/api/galeria/(\d+)(/fotos(?:/\d+/(?:comentarios|prova))?)?|/api/entrega/(\d+)(?:/fotos/\d+/download|/zip)?', path)
         if match and request.method in ('GET', 'HEAD'):
             require_gallery(int(match[1] or match[3]))
             return
-        match = re.fullmatch(r'/api/galeria/(\d+)/(?:fotos/\d+/(?:status|toggle)|enviar-selecao)', path)
+        match = re.fullmatch(r'/api/galeria/(\d+)/(?:fotos/\d+/(?:status|toggle|comentarios)|enviar-selecao)', path)
         if match and request.method in ('POST', 'PUT'):
             require_gallery(int(match[1]))
             return
@@ -359,24 +362,42 @@ def start_session(user, galerias=None, remember=False):
     return json_response({'success': True, 'user': public, 'galerias': galerias or []})
 
 
-def gallery_scope(conn, user):
+def gallery_scope(conn, user, galeria_id=None):
     columns = ('g.id, g.nome, g.categoria, g.prazo_selecao, g.horario_prazo, '
-               'g.status_galeria, g.selecao_bloqueada')
+               'g.status_galeria, g.selecao_bloqueada, g.permitir_download, '
+               'g.download_liberado_em, g.prazo_download_dias')
     if user['tipo'] == 'galeria':
+        if galeria_id is not None and galeria_id != user['galeria_id']:
+            return []
         row = conn.execute(f'SELECT {columns}, g.senha_galeria FROM galerias g WHERE g.id = ?', (user['galeria_id'],)).fetchone()
         if not row or code_digest(row['senha_galeria'] or '') != user['codigo_hash']:
             return []
-        return [{key: row[key] for key in row.keys() if key != 'senha_galeria'}]
+        return [gallery_summary(row)]
     if user['tipo'] != 'cliente':
         return []
-    return [dict(row) for row in conn.execute(f'''
+    only_gallery = 'AND g.id = ?' if galeria_id is not None else ''
+    params = (user['id'], galeria_id) if galeria_id is not None else (user['id'],)
+    return [gallery_summary(row) for row in conn.execute(f'''
         SELECT DISTINCT {columns}
         FROM galerias g JOIN destinatarios d ON d.galeria_id = g.id
         JOIN usuarios u ON u.id = ? AND u.tipo = 'cliente' AND u.ativo = 1
-        WHERE d.cliente_id = u.id OR (d.cliente_id IS NULL AND
-              (LOWER(d.email) = LOWER(u.email) OR LOWER(d.email) = LOWER(u.login)))
+        WHERE (d.cliente_id = u.id OR (d.cliente_id IS NULL AND
+              (LOWER(d.email) = LOWER(u.email) OR LOWER(d.email) = LOWER(u.login)))) {only_gallery}
         ORDER BY g.id DESC
-    ''', (user['id'],)).fetchall()]
+    ''', params).fetchall()]
+
+
+def gallery_summary(row):
+    entrega = download_enabled(row)
+    prazo = download_deadline(row) if entrega else selection_deadline(row)
+    encerrada = bool(prazo and prazo <= datetime.now(STUDIO_TIMEZONE))
+    estado = ('Liberada para download' if entrega and not encerrada else
+              'Expirada' if entrega else
+              'Aguardando edição' if row['selecao_bloqueada'] else
+              'Expirada' if encerrada else 'Em seleção')
+    return {**{key: row[key] for key in ('id', 'nome', 'categoria', 'prazo_selecao', 'horario_prazo',
+                                        'status_galeria', 'selecao_bloqueada')},
+            'estado_cliente': estado, 'prazo_iso': prazo.isoformat() if prazo else None}
 
 
 def require_gallery(galeria_id):
@@ -386,7 +407,7 @@ def require_gallery(galeria_id):
     if user:
         conn = get_connection()
         try:
-            if any(row['id'] == galeria_id for row in gallery_scope(conn, user)):
+            if gallery_scope(conn, user, galeria_id):
                 return
         finally:
             conn.close()
@@ -720,7 +741,15 @@ def server_uploads(filepath):
         abort(404)
     galeria = re.match(r'^gal_(\d+)_', filepath)
     if galeria:
-        require_gallery(int(galeria[1]))
+        galeria_id = int(galeria[1])
+        require_gallery(galeria_id)
+        if session_user()['tipo'] in ('cliente', 'galeria'):
+            with closing(get_connection()) as conn:
+                row = conn.execute('SELECT * FROM galerias WHERE id=?', (galeria_id,)).fetchone()
+                foto = conn.execute('SELECT status FROM fotos WHERE galeria_id=? AND arquivo IN (?, ?)',
+                                    (galeria_id, f'/uploads/{filepath}', f'uploads/{filepath}')).fetchone()
+                if not row or not foto or not download_available(row) or not photo_download_allowed(row, foto):
+                    halt_json('Arquivo indisponível.', 404)
     return static_file(filepath, root=UPLOAD_DIR, headers={'Cache-Control': 'private, no-store'} if galeria else None)
 
 @app.post('/api/projetos')
@@ -770,9 +799,16 @@ def create_gallery(data, from_project=False):
                   status, sessoes, sanitize_str(data.get('prazo'), 50) or 'sem prazo', foto_capa)).lastrowid
         galeria_id = conn.execute("""
             INSERT INTO galerias (projeto_id, nome, categoria, foto_capa, limite_pacote, valor_foto_extra,
-                                  prazo_selecao, senha_galeria)
+                  prazo_selecao, senha_galeria)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """, (projeto_id, nome, categoria, foto_capa, limite, float(valor), '', secrets.token_urlsafe(18))).lastrowid
+        """, (projeto_id, nome, categoria, foto_capa, limite,
+              float(valor.quantize(decimal.Decimal('0.01'), rounding=decimal.ROUND_HALF_UP)), '', secrets.token_urlsafe(18))).lastrowid
+        if data.get('preset_id'):
+            preset = get_preset(conn, data['preset_id'])
+            fields = ', '.join(f'{field}=?' for field in preset)
+            if fields:
+                conn.execute(f'UPDATE galerias SET {fields} WHERE id=?', [*preset.values(), galeria_id])
+            limite = preset.get('limite_pacote', limite)
         if cliente:
             link_cliente(conn, galeria_id, cliente)
         conn.commit()
@@ -884,10 +920,18 @@ def api_get_galeria(galeria_id):
         galeria = dict(row)
         galeria['prazo_expirado'] = prazo_expirado(galeria)
         galeria['pode_selecionar'] = selection_permission(conn, galeria_id)
+        galeria.update(gallery_summary(row))
+        galeria['download_disponivel'] = bool(download_available(row))
+        galeria['entrega_liberada'] = bool(download_enabled(row))
         if session_user()['tipo'] in ('cliente', 'galeria'):
             galeria.pop('senha_galeria', None)
             galeria.pop('link_drive', None)
-        resolve_assets([galeria], 'foto_capa')
+            galeria['foto_capa'] = proof_cover(conn, galeria_id, galeria['foto_capa'])
+            if request.method == 'GET':
+                record_gallery_activity(conn, galeria_id, 'Galeria acessada', 'Abriu a galeria de seleção.')
+                conn.commit()
+        else:
+            resolve_assets([galeria], 'foto_capa')
         return json_response(galeria)
 
 
@@ -895,6 +939,9 @@ def api_get_galeria(galeria_id):
 @rate_limit()
 def api_update_galeria(galeria_id):
     data = get_body()
+    if 'preset_id' in data:
+        with closing(get_connection()) as conn:
+            data = get_preset(conn, data['preset_id'])
     allowed_fields = [
         'nome', 'categoria', 'data_trabalho', 'exibicao', 'idioma', 'mensagem_acesso',
         'permitir_comentarios', 'permitir_compartilhar', 'prazo_selecao', 'horario_prazo',
@@ -904,9 +951,11 @@ def api_update_galeria(galeria_id):
         'versao_redes', 'agrupar_zip', 'prazo_download_dias', 'avisar_expirar',
         'organizacao_fotos', 'espacamento', 'exibir_numero', 'mostrar_boas_vindas',
         'foto_capa', 'estilo_capa', 'enquadramento', 'tema_visual', 'tipografia',
-        'link_drive', 'status_galeria', 'selecao_bloqueada'
+        'link_drive', 'status_galeria', 'selecao_bloqueada', 'modo_selecao', 'minimo_pacote',
+        'cor_destaque', 'proporcao_fotos'
     ]
-    numbers = {'limite_pacote': (1, 10000), 'valor_foto_extra': (0, 100000), 'prazo_download_dias': (0, 3650)}
+    numbers = {'limite_pacote': (1, 10000), 'valor_foto_extra': (0, 100000), 'prazo_download_dias': (0, 3650),
+               'minimo_pacote': (0, 10000)}
     flags = {'permitir_comentarios', 'permitir_compartilhar', 'permitir_extras', 'confirmar_extras',
              'marca_dagua', 'bloquear_clique', 'permitir_download', 'versao_redes', 'agrupar_zip',
              'avisar_expirar', 'exibir_numero', 'mostrar_boas_vindas', 'selecao_bloqueada'}
@@ -925,6 +974,8 @@ def api_update_galeria(galeria_id):
                 value = float(value) if field == 'valor_foto_extra' else int(value)
                 if not minimum <= value <= maximum:
                     raise ValueError
+                if field == 'valor_foto_extra':
+                    value = float(decimal.Decimal(str(value)).quantize(decimal.Decimal('0.01'), rounding=decimal.ROUND_HALF_UP))
             except (TypeError, ValueError, OverflowError):
                 return json_response({'error': f'Valor inválido para {field}.'}, 400)
         elif isinstance(value, str):
@@ -938,14 +989,21 @@ def api_update_galeria(galeria_id):
             return json_response({'error': 'Horário do prazo inválido.'}, 400)
         if field == 'link_drive' and value and not str(value).startswith('https://'):
             return json_response({'error': 'Informe um link HTTPS para a entrega.'}, 400)
+        if (field == 'modo_selecao' and value not in ('livre', 'pacote') or
+            field == 'cor_destaque' and not re.fullmatch(r'#[0-9a-fA-F]{6}', str(value)) or
+            field == 'proporcao_fotos' and value not in ('4:3', '3:2', '1:1', '2:3')):
+            return json_response({'error': f'Valor inválido para {field}.'}, 400)
         set_clauses.append(f'{field} = ?')
         values.append(value)
 
     with closing(get_connection()) as conn:
         lock_galeria(conn)
-        if not conn.execute('SELECT id FROM galerias WHERE id=?', (galeria_id,)).fetchone():
+        current = conn.execute('SELECT * FROM galerias WHERE id=?', (galeria_id,)).fetchone()
+        if not current:
             return json_response({'error': 'Galeria não encontrada.'}, 404)
         if set_clauses:
+            changes = dict(zip((field.split()[0] for field in set_clauses), values))
+            validate_rules_change(conn, galeria_id, current, changes)
             conn.execute(f"UPDATE galerias SET {', '.join(set_clauses)} WHERE id = ?", [*values, galeria_id])
             if data.keys() & {'permitir_download', 'quando_disponibilizar', 'status_galeria'}:
                 sync_download_release(conn, galeria_id)
@@ -955,6 +1013,60 @@ def api_update_galeria(galeria_id):
             """, (galeria_id, datetime.now(STUDIO_TIMEZONE).isoformat()))
             conn.commit()
     return json_response({'success': True, 'updated': len(set_clauses)})
+
+
+PRESET_FIELDS = ('modo_selecao', 'minimo_pacote', 'limite_pacote', 'valor_foto_extra', 'permitir_extras',
+                 'confirmar_extras', 'permitir_comentarios', 'marca_dagua', 'bloquear_clique',
+                 'tema_visual', 'cor_destaque', 'proporcao_fotos', 'organizacao_fotos', 'espacamento',
+                 'exibir_numero', 'fotos_liberadas', 'prazo_download_dias', 'mostrar_boas_vindas')
+
+
+def get_preset(conn, preset_id):
+    if type(preset_id) is not int or preset_id <= 0:
+        halt_json('Preset inválido.', 400)
+    row = conn.execute('SELECT configuracao FROM galeria_presets WHERE id=?', (preset_id,)).fetchone()
+    if not row:
+        halt_json('Preset não encontrado.', 404)
+    values = json.loads(row['configuracao'])
+    return {field: values[field] for field in PRESET_FIELDS if field in values}
+
+
+@app.get('/api/galeria-presets')
+@rate_limit()
+def api_get_presets():
+    with closing(get_connection()) as conn:
+        return json_response({'presets': [dict(row) for row in conn.execute(
+            'SELECT id, nome FROM galeria_presets ORDER BY nome, id').fetchall()]})
+
+
+@app.post('/api/galeria-presets')
+@rate_limit()
+def api_add_preset():
+    data = get_body()
+    nome = sanitize_str(data.get('nome'), 80)
+    galeria_id = data.get('galeria_id')
+    if not nome or type(galeria_id) is not int or galeria_id <= 0:
+        return json_response({'error': 'Informe o nome e a galeria de origem.'}, 400)
+    with closing(get_connection()) as conn:
+        source = conn.execute('SELECT * FROM galerias WHERE id=?', (galeria_id,)).fetchone()
+        if not source:
+            return json_response({'error': 'Galeria não encontrada.'}, 404)
+        if conn.execute('SELECT id FROM galeria_presets WHERE LOWER(nome)=?', (nome.lower(),)).fetchone():
+            return json_response({'error': 'Já existe um preset com esse nome.'}, 409)
+        config = {field: source[field] for field in PRESET_FIELDS if source[field] is not None}
+        preset_id = conn.execute('INSERT INTO galeria_presets (nome, configuracao) VALUES (?, ?)',
+                                 (nome, json.dumps(config, cls=CustomJSONEncoder))).lastrowid
+        conn.commit()
+        return json_response({'id': preset_id, 'nome': nome}, 201)
+
+
+@app.delete('/api/galeria-presets/<preset_id:int>')
+@rate_limit()
+def api_delete_preset(preset_id):
+    with closing(get_connection()) as conn:
+        conn.execute('DELETE FROM galeria_presets WHERE id=?', (preset_id,))
+        conn.commit()
+    return json_response({'success': True})
 
 
 @app.put('/api/galeria/<galeria_id:int>/link-drive')
@@ -1047,9 +1159,14 @@ def api_get_entrega(galeria_id):
             galeria['link_drive'] = ''
         if not str(galeria.get('link_drive') or '').startswith('https://'):
             galeria['link_drive'] = ''
-        resolve_assets([galeria], 'foto_capa')
-        if projeto:
+        if not preview:
+            galeria['foto_capa'] = proof_cover(conn, galeria_id, galeria['foto_capa'])
+        else:
+            resolve_assets([galeria], 'foto_capa')
+        if projeto and preview:
             resolve_assets([projeto], 'avatar_img')
+        elif projeto:
+            projeto['avatar_img'] = galeria['foto_capa']
         textos = get_site_textos()
         return json_response({
             'success': True, 'galeria': galeria, 'projeto': projeto,
@@ -1067,8 +1184,7 @@ def api_get_entrega(galeria_id):
 
 def download_enabled(galeria):
     return galeria['permitir_download'] and (
-        galeria['quando_disponibilizar'] == 'Imediatamente'
-        or galeria['status_galeria'] in ('Pronta para entrega', 'Concluído', 'Entregue', 'Finalizada')
+        galeria['status_galeria'] in ('Pronta para entrega', 'Concluído', 'Entregue', 'Finalizada')
     )
 
 
@@ -1086,13 +1202,43 @@ def sync_download_release(conn, galeria_id):
 def download_available(galeria):
     if not download_enabled(galeria):
         return False
+    deadline = download_deadline(galeria)
+    return not deadline or datetime.now(STUDIO_TIMEZONE) < deadline
+
+
+def download_deadline(galeria):
     released = galeria['download_liberado_em']
     dias = galeria['prazo_download_dias']
-    return not released or not dias or datetime.now(STUDIO_TIMEZONE) < datetime.fromisoformat(released) + timedelta(days=dias)
+    return datetime.fromisoformat(released) + timedelta(days=dias) if released and dias else None
 
 
 def photo_download_allowed(galeria, foto):
     return galeria['fotos_liberadas'] == 'Todas as fotos' or foto['status'] in ('pacote', 'extra')
+
+
+def filename_original(foto):
+    if foto['nome_arquivo']:
+        return foto['nome_arquivo']
+    ext = os.path.splitext(str(foto['arquivo']).split('?', 1)[0])[1]
+    return (foto['titulo'] or foto['numero']) + (ext if ext.lower() in PHOTO_EXTENSIONS else '')
+
+
+@app.get('/api/entrega/<galeria_id:int>/zip')
+@rate_limit(20)
+def api_entrega_zip(galeria_id):
+    with closing(get_connection()) as conn:
+        galeria = conn.execute('SELECT * FROM galerias WHERE id=?', (galeria_id,)).fetchone()
+        if not galeria or not download_available(galeria):
+            return json_response({'error': 'O download desta galeria não está liberado.'}, 403)
+        fotos = [dict(row) for row in conn.execute('SELECT * FROM fotos WHERE galeria_id=? ORDER BY ordem, id',
+                                                  (galeria_id,)).fetchall() if photo_download_allowed(galeria, row)]
+        nomes = [filename_original(foto) for foto in fotos]
+        resolve_assets(fotos, 'arquivo')
+        if not fotos or any(not foto['arquivo'] for foto in fotos):
+            return json_response({'error': 'Nenhum ZIP disponível para estas fotos.'}, 409)
+        record_gallery_activity(conn, galeria_id, 'Download em lote solicitado', f'Solicitou {len(fotos)} fotos.')
+        conn.commit()
+        return json_response({'arquivos': [{'nome': nome, 'url': foto['arquivo']} for nome, foto in zip(nomes, fotos)]})
 
 
 @app.get('/api/entrega/<galeria_id:int>/fotos/<foto_id:int>/download')
@@ -1102,23 +1248,28 @@ def api_download_foto(galeria_id, foto_id):
 
     with closing(get_connection()) as conn:
         galeria = conn.execute('SELECT * FROM galerias WHERE id=?', (galeria_id,)).fetchone()
-        foto = conn.execute('SELECT arquivo, titulo, numero, status FROM fotos WHERE id=? AND galeria_id=?',
+        foto = conn.execute('SELECT arquivo, titulo, numero, status, nome_arquivo FROM fotos WHERE id=? AND galeria_id=?',
                             (foto_id, galeria_id)).fetchone()
         if not galeria or not foto:
             return json_response({'error': 'Foto não encontrada.'}, 404)
         if not download_available(galeria) or not photo_download_allowed(galeria, foto):
             return json_response({'error': 'Download indisponível para esta foto.'}, 403)
         arquivo = foto['arquivo']
+        if request.method == 'GET':
+            record_gallery_activity(conn, galeria_id, 'Download solicitado', filename_original(foto))
+            conn.commit()
         if arquivo.startswith(PRIVATE_MARKER):
-            url = resolver_arquivo_supabase(arquivo, expires_in=300, download=True)
+            url = resolver_arquivo_supabase(arquivo, expires_in=300, download=filename_original(foto))
             if url:
                 redirect(url)
         elif arquivo.startswith('https://'):
             redirect(arquivo)
         elif arquivo.startswith(('/uploads/', 'uploads/')):
             filename = arquivo.rsplit('/', 1)[-1]
-            title = re.sub(r'[\x00-\x1f"\\/]', '_', foto['titulo'] or foto['numero'])
-            return static_file(filename, root=UPLOAD_DIR, download=title + os.path.splitext(filename)[1])
+            title = re.sub(r'[\x00-\x1f"\\/]', '_', filename_original(foto))
+            ascii_title = title.encode('ascii', 'replace').decode().replace('?', '_')
+            disposition = f"attachment; filename=\"{ascii_title}\"; filename*=UTF-8''{quote(title, safe='')}"
+            return static_file(filename, root=UPLOAD_DIR, headers={'Content-Disposition': disposition})
         return json_response({'error': 'Arquivo indisponível.'}, 404)
 
 
@@ -1161,18 +1312,47 @@ def api_delete_categoria(cat_id):
 @rate_limit()
 def api_get_fotos(galeria_id):
     with closing(get_connection()) as conn:
-        gal = conn.execute('SELECT limite_pacote FROM galerias WHERE id=?', (galeria_id,)).fetchone()
+        gal = conn.execute('SELECT * FROM galerias WHERE id=?', (galeria_id,)).fetchone()
         if not gal:
             return json_response({'error': 'Galeria não encontrada.'}, 404)
         rows = [dict(row) for row in conn.execute(
             'SELECT * FROM fotos WHERE galeria_id=? ORDER BY ordem, id', (galeria_id,)
         ).fetchall()]
-        return json_response({'fotos': resolve_assets(rows, 'arquivo'), 'totais': {
+        return json_response({'fotos': proof_assets(rows, galeria_id), 'totais': {
             'total': len(rows), 'pacote': sum(row['status'] == 'pacote' for row in rows),
             'extra': sum(row['status'] == 'extra' for row in rows),
             'nao_selecionada': sum(row['status'] == 'nao_selecionada' for row in rows),
             'limite_pacote': gal['limite_pacote']
         }})
+
+
+@app.get('/api/galeria/<galeria_id:int>/fotos/<foto_id:int>/comentarios')
+@app.post('/api/galeria/<galeria_id:int>/fotos/<foto_id:int>/comentarios')
+@rate_limit()
+def api_foto_comentarios(galeria_id, foto_id):
+    with closing(get_connection()) as conn:
+        if request.method == 'POST':
+            galeria = editable_gallery(conn, galeria_id)
+            if not galeria['permitir_comentarios']:
+                return json_response({'error': 'Os comentários desta galeria estão desativados.'}, 403)
+        foto = conn.execute('SELECT numero FROM fotos WHERE id=? AND galeria_id=?', (foto_id, galeria_id)).fetchone()
+        if not foto:
+            return json_response({'error': 'Foto não encontrada.'}, 404)
+        if request.method in ('GET', 'HEAD'):
+            rows = conn.execute('SELECT id, autor, texto, criado_em FROM foto_comentarios WHERE foto_id=? ORDER BY id',
+                                (foto_id,)).fetchall()
+            return json_response({'comentarios': [dict(row) for row in rows]})
+        texto = sanitize_str(get_body().get('texto'), 1000)
+        if not texto:
+            return json_response({'error': 'Escreva uma observação.'}, 400)
+        autor = session_user()['nome']
+        criado = datetime.now(STUDIO_TIMEZONE).isoformat()
+        comment_id = conn.execute('INSERT INTO foto_comentarios (foto_id, autor, texto, criado_em) VALUES (?, ?, ?, ?)',
+                                  (foto_id, autor, texto, criado)).lastrowid
+        conn.execute('UPDATE fotos SET comentarios_count=COALESCE(comentarios_count, 0)+1 WHERE id=?', (foto_id,))
+        record_gallery_activity(conn, galeria_id, 'Comentário em foto', f"{foto['numero']} · {texto[:400]}")
+        conn.commit()
+        return json_response({'comentario': {'id': comment_id, 'autor': autor, 'texto': texto, 'criado_em': criado}}, 201)
 
 
 @app.get('/api/galeria/<galeria_id:int>/fotos/integridade')
@@ -1202,16 +1382,77 @@ def api_check_fotos_integridade(galeria_id):
         'mensagem': f'{total_banco} foto(s) gravada(s) com sucesso no banco para esta galeria.'
     })
 
-PHOTO_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.webp', '.gif'}
+PHOTO_EXTENSIONS = {'.jpg', '.jpeg', '.jfif', '.png', '.webp', '.gif'}
 MAX_PHOTO_BYTES = 20 * 1024 * 1024
 
 
+def private_proof_source(value):
+    return value and (value.startswith((PRIVATE_MARKER, 'data:image/', '/uploads/', 'uploads/')) or (
+        is_supabase_configured() and value.startswith(f'{get_supabase_url()}/storage/v1/object/public/')))
+
+
+def proof_assets(rows, galeria_id):
+    if session_user()['tipo'] in ('cliente', 'galeria'):
+        for row in rows:
+            if private_proof_source(row['arquivo']):
+                row['arquivo'] = f"/api/galeria/{galeria_id}/fotos/{row['id']}/prova"
+        return rows
+    return resolve_assets(rows, 'arquivo')
+
+
+def proof_cover(conn, galeria_id, value):
+    if not private_proof_source(value):
+        return value
+    row = conn.execute('SELECT id FROM fotos WHERE galeria_id=? AND arquivo=? ORDER BY id LIMIT 1',
+                       (galeria_id, value)).fetchone()
+    if row:
+        return f"/api/galeria/{galeria_id}/fotos/{row['id']}/prova"
+    return value if value.startswith(('/uploads/capa_', '/uploads/site_', 'uploads/capa_', 'uploads/site_')) else '/assets/logo/logo.png'
+
+
+@app.get('/api/galeria/<galeria_id:int>/fotos/<foto_id:int>/prova')
+@rate_limit(600)
+def api_foto_prova(galeria_id, foto_id):
+    with closing(get_connection()) as conn:
+        row = conn.execute('''SELECT f.arquivo, g.marca_dagua FROM fotos f JOIN galerias g ON g.id=f.galeria_id
+                              WHERE f.galeria_id=? AND f.id=?''', (galeria_id, foto_id)).fetchone()
+    if not row or not private_proof_source(row['arquivo']):
+        return json_response({'error': 'Prévia não encontrada.'}, 404)
+    value = row['arquivo']
+    try:
+        if value.startswith(('/uploads/', 'uploads/')):
+            filename = value.rsplit('/', 1)[-1]
+            with open(os.path.join(UPLOAD_DIR, filename), 'rb') as source:
+                content = source.read(MAX_PHOTO_BYTES + 1)
+        elif value.startswith('data:image/'):
+            content = base64.b64decode(value.split(',', 1)[-1], validate=True)
+        else:
+            content = ler_imagem_supabase(value, MAX_PHOTO_BYTES)
+        if not 0 < len(content) <= MAX_PHOTO_BYTES:
+            raise ValueError
+        with Image.open(BytesIO(content)) as original:
+            img = ImageOps.exif_transpose(original)
+            img.thumbnail((1440, 1440))
+            img = img.convert('RGB')
+        if row['marca_dagua']:
+            draw = ImageDraw.Draw(img)
+            font = ImageFont.load_default(size=max(10, min(img.size) // 17))
+            draw.text((img.width // 2, img.height // 2), 'CASA DA FOTO', font=font, anchor='mm',
+                      fill='#f5f1e9', stroke_width=2, stroke_fill='#302017')
+        output = BytesIO()
+        img.save(output, 'JPEG', quality=78, optimize=True)
+    except (OSError, ValueError, UnidentifiedImageError, Image.DecompressionBombError):
+        return json_response({'error': 'A prévia desta foto está indisponível.'}, 404)
+    response.content_type = 'image/jpeg'
+    return output.getvalue()
+
+
 def photo_filename(filename):
-    nome = sanitize_str(filename, 150)
+    nome = re.split(r'[/\\]', filename)[-1] if isinstance(filename, str) else ''
     base, ext = os.path.splitext(nome)
-    if not base or ext.lower() not in PHOTO_EXTENSIONS:
+    if not base or len(nome) > 255 or any(ord(char) < 32 for char in nome) or ext.lower() not in PHOTO_EXTENSIONS:
         halt_json('Use uma imagem JPG, PNG, WebP ou GIF.', 400)
-    return base, ext.lower()
+    return nome, ext.lower()
 
 
 def new_photo_key(galeria_id, ext):
@@ -1221,7 +1462,7 @@ def new_photo_key(galeria_id, ext):
 def photo_is_valid(content, ext):
     if not 0 < len(content) <= MAX_PHOTO_BYTES:
         return False
-    if ext in ('.jpg', '.jpeg'):
+    if ext in ('.jpg', '.jpeg', '.jfif'):
         return content.startswith(bytes.fromhex('ffd8ff'))
     if ext == '.png':
         return content.startswith(bytes.fromhex('89504e470d0a1a0a'))
@@ -1239,10 +1480,11 @@ def store_photo_rows(galeria_id, files):
         ordem = conn.execute('SELECT COALESCE(MAX(ordem), 0) FROM fotos WHERE galeria_id=?',
                              (galeria_id,)).fetchone()[0]
         inseridas = []
-        for titulo, arquivo in files:
+        for nome_arquivo, arquivo in files:
+            titulo = os.path.splitext(nome_arquivo)[0][:150]
             row = None
             if arquivo.startswith(PRIVATE_MARKER):
-                row = conn.execute('SELECT id, numero, titulo, arquivo FROM fotos WHERE galeria_id=? AND arquivo=?',
+                row = conn.execute('SELECT id, numero, titulo, nome_arquivo, arquivo FROM fotos WHERE galeria_id=? AND arquivo=?',
                                    (galeria_id, arquivo)).fetchone()
             if row:
                 inseridas.append(dict(row))
@@ -1250,10 +1492,10 @@ def store_photo_rows(galeria_id, files):
             ordem += 1
             numero = f'Foto {ordem:03d}'
             foto_id = conn.execute("""
-                INSERT INTO fotos (galeria_id, numero, titulo, arquivo, status, ordem)
-                VALUES (?, ?, ?, ?, 'nao_selecionada', ?)
-            """, (galeria_id, numero, titulo, arquivo, ordem)).lastrowid
-            inseridas.append({'id': foto_id, 'numero': numero, 'titulo': titulo, 'arquivo': arquivo})
+                INSERT INTO fotos (galeria_id, numero, titulo, nome_arquivo, arquivo, status, ordem)
+                VALUES (?, ?, ?, ?, ?, 'nao_selecionada', ?)
+            """, (galeria_id, numero, titulo, nome_arquivo, arquivo, ordem)).lastrowid
+            inseridas.append({'id': foto_id, 'numero': numero, 'titulo': titulo, 'nome_arquivo': nome_arquivo, 'arquivo': arquivo})
         if inseridas and gal['foto_capa'] in (None, '', 'assets/logo/logo.png', 'Foto 001'):
             conn.execute('UPDATE galerias SET foto_capa=? WHERE id=?', (inseridas[0]['arquivo'], galeria_id))
         conn.commit()
@@ -1308,7 +1550,7 @@ def api_gallery_upload(galeria_id):
             return json_response({'error': 'Envie até 40 MB por lote.'}, 413)
         uploads = request.files.getall('fotos')
         for upload in uploads:
-            nome = upload.filename
+            nome = re.split(r'[/\\]', upload.raw_filename)[-1]
             ext = os.path.splitext(nome)[1].lower()
             arquivos.append((nome, ext, upload.file.read(MAX_PHOTO_BYTES + 1)))
     else:
@@ -1338,7 +1580,8 @@ def api_gallery_upload(galeria_id):
         if isinstance(content, str):
             salvas.append((nome, content))
             continue
-        if ext not in PHOTO_EXTENSIONS or not photo_is_valid(content, ext):
+        if (ext not in PHOTO_EXTENSIONS or len(nome) > 255 or any(ord(char) < 32 for char in nome)
+                or not photo_is_valid(content, ext)):
             erros.append({'arquivo': nome, 'motivo': 'Formato inválido ou arquivo acima de 20 MB.'})
             continue
         try:
@@ -1346,7 +1589,7 @@ def api_gallery_upload(galeria_id):
         except (OSError, SupabaseError):
             erros.append({'arquivo': nome, 'motivo': 'Não foi possível gravar no Storage.'})
         else:
-            salvas.append((os.path.splitext(nome)[0], arquivo))
+            salvas.append((nome, arquivo))
     inseridas = store_photo_rows(galeria_id, salvas) if salvas else []
     result = {'success': bool(inseridas), 'total_recebidos': len(arquivos), 'count': len(inseridas),
               'inseridas': inseridas, 'total_erros': len(erros), 'erros': erros,
@@ -1417,7 +1660,7 @@ def api_get_fotos_selecionadas(galeria_id):
     real_gal_id = galeria_id
     cur = conn.cursor()
     cur.execute("""
-    SELECT id, numero, titulo, arquivo, status 
+    SELECT id, numero, titulo, nome_arquivo, arquivo, status, comentarios_count
     FROM fotos 
     WHERE galeria_id = ? AND status IN ('pacote', 'extra')
     ORDER BY ordem ASC, id ASC
@@ -1425,7 +1668,8 @@ def api_get_fotos_selecionadas(galeria_id):
     rows = [dict(r) for r in cur.fetchall()]
     conn.close()
     
-    nomes_simples = [os.path.splitext(row['titulo'] or row['numero'])[0] for row in rows]
+    nomes_exatos = [filename_original(row) for row in rows]
+    nomes_simples = [os.path.splitext(nome)[0] for nome in nomes_exatos]
     texto_virgula = ", ".join(nomes_simples)
     texto_linhas  = "\n".join(nomes_simples)
     # Formato otimizado de busca no Windows 10 e Windows 11 Explorer: "Foto 001" OR "Foto 002"
@@ -1437,6 +1681,9 @@ def api_get_fotos_selecionadas(galeria_id):
         'pacote_count': sum(1 for r in rows if r['status'] == 'pacote'),
         'extra_count': sum(1 for r in rows if r['status'] == 'extra'),
         'nomes': nomes_simples,
+        'nomes_exatos': nomes_exatos,
+        'texto_lightroom': ', '.join(nomes_exatos),
+        'texto_finder': ' '.join(f'"{nome}"' for nome in nomes_exatos),
         'texto_virgula': texto_virgula,
         'texto_linhas': texto_linhas,
         'texto_windows': texto_windows
@@ -1450,16 +1697,20 @@ def parse_selection_date(prazo):
             continue
 
 
-def prazo_expirado(galeria):
+def selection_deadline(galeria):
     dia = parse_selection_date(galeria['prazo_selecao'])
     if not dia:
-        return False
+        return None
     try:
         horario = clock_time.fromisoformat(galeria['horario_prazo'] or '23:59')
     except (ValueError, TypeError):
         horario = clock_time(23, 59)
-    fim = datetime.combine(dia, horario, tzinfo=STUDIO_TIMEZONE)
-    return datetime.now(STUDIO_TIMEZONE) >= fim
+    return datetime.combine(dia, horario, tzinfo=STUDIO_TIMEZONE)
+
+
+def prazo_expirado(galeria):
+    fim = selection_deadline(galeria)
+    return bool(fim and datetime.now(STUDIO_TIMEZONE) >= fim)
 
 
 def selection_permission(conn, galeria_id):
@@ -1480,7 +1731,7 @@ def editable_gallery(conn, galeria_id):
     galeria = conn.execute('SELECT * FROM galerias WHERE id=?', (galeria_id,)).fetchone()
     if not galeria:
         halt_json('Galeria não encontrada.', 404)
-    if galeria['selecao_bloqueada']:
+    if galeria['selecao_bloqueada'] or download_enabled(galeria):
         halt_json('A seleção está bloqueada pelo estúdio.', 403)
     if prazo_expirado(galeria):
         halt_json('O prazo de seleção terminou.', 403)
@@ -1499,10 +1750,60 @@ def selection_counts(conn, galeria_id):
 
 
 def validate_selection(galeria, pacote, extra):
+    if galeria['modo_selecao'] == 'livre':
+        if extra:
+            halt_json('A seleção livre não cobra fotos extras.', 409)
+        return
     if pacote > galeria['limite_pacote']:
         halt_json(f"O pacote permite até {galeria['limite_pacote']} fotos.", 409)
     if extra and not galeria['permitir_extras']:
         halt_json('Esta galeria não permite fotos extras.', 409)
+
+
+RULE_FIELDS = {'modo_selecao', 'minimo_pacote', 'limite_pacote', 'permitir_extras', 'valor_foto_extra', 'confirmar_extras'}
+
+
+def validate_rules_change(conn, galeria_id, current, changes):
+    changed = {key for key in RULE_FIELDS & changes.keys() if (
+        float(current[key] or 0) != changes[key] if key == 'valor_foto_extra' else current[key] != changes[key]
+    )}
+    if not changed:
+        return
+    rules = {**dict(current), **changes}
+    if rules['modo_selecao'] == 'pacote' and rules['minimo_pacote'] > rules['limite_pacote']:
+        halt_json('O mínimo não pode superar as fotos incluídas no pacote.', 400)
+    if current['selecao_bloqueada']:
+        halt_json('Reabra a seleção antes de alterar suas regras.', 409)
+    if changed & {'modo_selecao', 'limite_pacote', 'permitir_extras'}:
+        rows = conn.execute('SELECT id, status FROM fotos WHERE galeria_id=? ORDER BY ordem, id', (galeria_id,)).fetchall()
+        selected = {row['id'] for row in rows if row['status'] != 'nao_selecionada'}
+        statuses = selection_statuses(rules, rows, selected)
+        apply_photo_statuses(conn, galeria_id, rows, statuses)
+
+
+def selection_statuses(galeria, rows, selected):
+    ordered = sorted((row for row in rows if row['id'] in selected), key=lambda row: row['status'] != 'pacote')
+    total = len(ordered)
+    pacote = total if galeria['modo_selecao'] == 'livre' else min(total, galeria['limite_pacote'])
+    validate_selection(galeria, pacote, total - pacote)
+    return {row['id']: 'pacote' if i < pacote else 'extra' for i, row in enumerate(ordered)}
+
+
+def apply_photo_statuses(conn, galeria_id, rows, statuses):
+    for row in rows:
+        status = statuses.get(row['id'], 'nao_selecionada')
+        if status != row['status']:
+            conn.execute('UPDATE fotos SET status=? WHERE id=? AND galeria_id=?', (status, row['id'], galeria_id))
+
+
+def record_gallery_activity(conn, galeria_id, title, description):
+    user = session_user()
+    actor = 'Cliente' if user['tipo'] in ('cliente', 'galeria') else 'Fotógrafo'
+    conn.execute("""
+        INSERT INTO atividades (galeria_id, data_hora, autor_tipo, titulo, descricao, dispositivo, tipo_badge)
+        VALUES (?, ?, ?, ?, ?, 'Web', ?)
+    """, (galeria_id, datetime.now(STUDIO_TIMEZONE).isoformat(), actor, title,
+          f"{user['nome']}: {description}", actor))
 
 
 def sync_selection(conn, galeria_id, pacote, extra, status):
@@ -1524,14 +1825,31 @@ def api_set_foto_status(galeria_id, foto_id):
                             (foto_id, galeria_id)).fetchone()
         if not foto:
             return json_response({'error': 'Foto não encontrada.'}, 404)
+        if 'selecionada' in data or request.path.endswith('/toggle'):
+            selected_value = data.get('selecionada', foto['status'] == 'nao_selecionada')
+            if not isinstance(selected_value, bool):
+                return json_response({'error': 'Estado da foto inválido.'}, 400)
+            rows = conn.execute('SELECT id, status FROM fotos WHERE galeria_id=? ORDER BY ordem, id',
+                                (galeria_id,)).fetchall()
+            sent = {row['id'] for row in rows if row['status'] != 'nao_selecionada'}
+            if selected_value:
+                sent.add(foto_id)
+            else:
+                sent.discard(foto_id)
+            statuses = selection_statuses(galeria, rows, sent)
+            apply_photo_statuses(conn, galeria_id, rows, statuses)
+            pacote = sum(value == 'pacote' for value in statuses.values())
+            extra = len(statuses) - pacote
+            sync_selection(conn, galeria_id, pacote, extra, 'Seleção em andamento')
+            conn.execute("UPDATE galerias SET status_galeria='Seleção em andamento' WHERE id=?", (galeria_id,))
+            record_gallery_activity(conn, galeria_id, 'Seleção atualizada',
+                                    f'{pacote} incluídas e {extra} extras.')
+            conn.commit()
+            return json_response({'success': True, 'foto_id': foto_id, 'status': statuses.get(foto_id, 'nao_selecionada'),
+                                  'statuses': statuses, 'pacote': pacote, 'extra': extra})
         status = data.get('status', foto['status'])
         favorita = data.get('favoritada', bool(foto['favoritada']))
         pacote, extra = selection_counts(conn, galeria_id)
-        if request.path.endswith('/toggle'):
-            if foto['status'] == 'nao_selecionada':
-                status = 'pacote' if pacote < galeria['limite_pacote'] else 'extra'
-            else:
-                status = 'nao_selecionada'
         if not is_valid_status_foto(status) or not isinstance(favorita, bool):
             return json_response({'error': 'Estado da foto inválido.'}, 400)
         pacote += (status == 'pacote') - (foto['status'] == 'pacote')
@@ -1543,6 +1861,7 @@ def api_set_foto_status(galeria_id, foto_id):
         if status != foto['status']:
             sync_selection(conn, galeria_id, pacote, extra, 'Seleção em andamento')
             conn.execute("UPDATE galerias SET status_galeria='Seleção em andamento' WHERE id=?", (galeria_id,))
+            record_gallery_activity(conn, galeria_id, 'Seleção atualizada', f'{pacote} incluídas e {extra} extras.')
         conn.commit()
         return json_response({'success': True, 'foto_id': foto_id, 'status': status,
                               'favoritada': favorita, 'pacote': pacote, 'extra': extra})
@@ -1554,22 +1873,35 @@ def selection_ids(value):
     return set(value)
 
 
-def finalize_selection(conn, galeria_id, galeria, pacote, extra, obs=''):
+def extra_total(galeria, extra):
+    unit = decimal.Decimal(str(galeria['valor_foto_extra'] or 0)).quantize(decimal.Decimal('0.01'),
+                                                                            rounding=decimal.ROUND_HALF_UP)
+    return int(unit * 100) * extra
+
+
+def finalize_selection(conn, galeria_id, galeria, pacote, extra, data):
     validate_selection(galeria, pacote, extra)
     if pacote + extra == 0:
         halt_json('Selecione pelo menos uma foto antes de enviar.', 400)
-    agora = datetime.now(STUDIO_TIMEZONE).isoformat()
-    descricao = f'Seleção enviada com {pacote} fotos do pacote e {extra} extras.'
+    if galeria['modo_selecao'] == 'pacote' and pacote < galeria['minimo_pacote']:
+        halt_json(f"Selecione pelo menos {galeria['minimo_pacote']} fotos incluídas no pacote.", 409)
+    total = extra_total(galeria, extra)
+    if extra and galeria['confirmar_extras'] and (
+        data.get('confirmar_extras') is not True or data.get('total_extras_centavos') != total
+    ):
+        halt_json('Revise o valor atualizado e confirme o pedido de fotos extras.', 409)
+    obs = sanitize_str(data.get('observacoes'), 500)
+    descricao = f'Seleção enviada com {pacote} fotos incluídas e {extra} extras.'
+    if extra:
+        descricao += f" Valor das extras: R$ {total / 100:.2f}."
     if obs:
-        descricao += f' Observações do cliente: {obs}'
-    conn.execute("""
-        INSERT INTO atividades (galeria_id, data_hora, autor_tipo, titulo, descricao, dispositivo, tipo_badge)
-        VALUES (?, ?, 'Cliente', 'Seleção enviada ao fotógrafo', ?, 'Computador', 'Cliente')
-    """, (galeria_id, agora, descricao))
+        descricao += f' Observações: {obs}'
+    record_gallery_activity(conn, galeria_id, 'Seleção enviada ao fotógrafo', descricao)
     sync_selection(conn, galeria_id, pacote, extra, 'Seleção enviada')
-    conn.execute("UPDATE galerias SET status_galeria='Seleção enviada', selecao_bloqueada=1 WHERE id=?",
-                 (galeria_id,))
+    conn.execute("UPDATE galerias SET status_galeria='Seleção enviada', selecao_bloqueada=1, pedido_extras_centavos=? WHERE id=?",
+                 (total, galeria_id))
     sync_download_release(conn, galeria_id)
+    return total
 
 
 @app.post('/api/galeria/<galeria_id:int>/enviar-selecao')
@@ -1593,11 +1925,11 @@ def api_enviar_selecao(galeria_id):
                                  (status, row['id'], galeria_id))
         else:
             pacote, extra = selection_counts(conn, galeria_id)
-        finalize_selection(conn, galeria_id, galeria, pacote, extra, sanitize_str(data.get('observacoes'), 500))
+        total_extras = finalize_selection(conn, galeria_id, galeria, pacote, extra, data)
         conn.commit()
         return json_response({
             'success': True, 'mensagem': 'Seleção enviada com sucesso!',
-            'pacote': pacote, 'extra': extra, 'selecao_bloqueada': 1
+            'pacote': pacote, 'extra': extra, 'selecao_bloqueada': 1, 'total_extras_centavos': total_extras
         })
 
 
@@ -2409,13 +2741,18 @@ def portal_albums(conn, user):
         params = [galeria['id'] for galeria in scope]
     albums = [dict(row) for row in conn.execute(f"""
         SELECT g.id, g.nome AS title, g.foto_capa AS cover_image_url, g.data_trabalho AS event_date,
-               g.limite_pacote AS max_photos_included,
+               CASE WHEN g.modo_selecao = 'livre' THEN 0 ELSE g.limite_pacote END AS max_photos_included,
+               g.modo_selecao, g.minimo_pacote, g.permitir_extras, g.confirmar_extras, g.valor_foto_extra,
                CASE WHEN g.selecao_bloqueada = 1 THEN 'concluido' ELSE 'em_selecao' END AS status,
                (SELECT COUNT(*) FROM fotos f WHERE f.galeria_id=g.id) AS total_photos,
                (SELECT COUNT(*) FROM fotos f WHERE f.galeria_id=g.id
                 AND f.status IN ('pacote', 'extra')) AS selected_photos
         FROM galerias g {where} ORDER BY g.id DESC
     """, params).fetchall()]
+    if scope:
+        for album in albums:
+            album['cover_image_url'] = proof_cover(conn, album['id'], album['cover_image_url'])
+        return albums
     return resolve_assets(albums, 'cover_image_url')
 
 
@@ -2438,10 +2775,10 @@ def api_get_portal_album_photos(token, album_id):
         album = next((row for row in albums if row['id'] == album_id), None)
         if not album:
             return json_response({'error': 'Ensaio não encontrado.'}, 404)
-        rows = resolve_assets([dict(row) for row in conn.execute("""
+        rows = proof_assets([dict(row) for row in conn.execute("""
             SELECT id, galeria_id, numero, titulo, arquivo, status, ordem FROM fotos
             WHERE galeria_id=? ORDER BY ordem, id
-        """, (album_id,)).fetchall()], 'arquivo')
+        """, (album_id,)).fetchall()], album_id)
         photos = [{
             'id': row['id'], 'album_id': album_id, 'original_name': row['titulo'] or row['numero'],
             'thumb_url': row['arquivo'], 'preview_url': row['arquivo'],
@@ -2461,28 +2798,29 @@ def api_post_portal_select(token, album_id):
             return json_response({'error': 'Foto inválida.'}, 400)
     with closing(get_connection()) as conn:
         galeria = editable_gallery(conn, album_id)
-        rows = [dict(row) for row in conn.execute('SELECT id, status FROM fotos WHERE galeria_id=?', (album_id,)).fetchall()]
-        fotos = {row['id']: row['status'] for row in rows}
+        rows = conn.execute('SELECT id, status FROM fotos WHERE galeria_id=? ORDER BY ordem, id', (album_id,)).fetchall()
+        ids = {row['id'] for row in rows}
+        selected = {row['id'] for row in rows if row['status'] != 'nao_selecionada'}
         if 'selected_ids' in data:
             selected = selection_ids(data['selected_ids'])
-            if not selected <= fotos.keys():
+            if not selected <= ids:
                 return json_response({'error': 'A seleção contém fotos inválidas.'}, 400)
-            fotos = {foto_id: ('extra' if fotos[foto_id] == 'extra' else 'pacote') if foto_id in selected
-                     else 'nao_selecionada' for foto_id in fotos}
         elif 'photo_id' in data:
-            if data['photo_id'] not in fotos:
+            if data['photo_id'] not in ids:
                 return json_response({'error': 'Foto não encontrada.'}, 404)
-            fotos[data['photo_id']] = 'pacote' if data['is_selected'] else 'nao_selecionada'
-        pacote = sum(status == 'pacote' for status in fotos.values())
-        extra = sum(status == 'extra' for status in fotos.values())
-        validate_selection(galeria, pacote, extra)
-        for row in rows:
-            if row['status'] != fotos[row['id']]:
-                conn.execute('UPDATE fotos SET status=? WHERE id=? AND galeria_id=?', (fotos[row['id']], row['id'], album_id))
+            if data['is_selected']:
+                selected.add(data['photo_id'])
+            else:
+                selected.discard(data['photo_id'])
+        statuses = selection_statuses(galeria, rows, selected)
+        pacote = sum(status == 'pacote' for status in statuses.values())
+        extra = len(statuses) - pacote
+        apply_photo_statuses(conn, album_id, rows, statuses)
         if data.get('finalize'):
-            finalize_selection(conn, album_id, galeria, pacote, extra)
+            finalize_selection(conn, album_id, galeria, pacote, extra, data)
         else:
             sync_selection(conn, album_id, pacote, extra, 'Seleção em andamento')
+            record_gallery_activity(conn, album_id, 'Seleção atualizada', f'{pacote} incluídas e {extra} extras.')
         conn.commit()
         return json_response({'success': True, 'selected_photos': pacote + extra})
 

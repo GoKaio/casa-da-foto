@@ -105,6 +105,21 @@ def arquivo_supabase_existe(filename, private=True):
     return True
 
 
+def ler_imagem_supabase(value, max_bytes):
+    from urllib.parse import unquote
+
+    prefix = f'{get_supabase_url()}/storage/v1/object/public/{get_storage_bucket()}/'
+    if value.startswith(PRIVATE_MARKER):
+        path = _object_path(value.removeprefix(PRIVATE_MARKER), private=True)
+    elif value.startswith(prefix):
+        path = _object_path(unquote(value.removeprefix(prefix)), private=False)
+    else:
+        return b''
+    with _request('GET', f'/storage/v1/object/authenticated/{path}', stream=True) as result:
+        _raise_for_error(result)
+        return result.raw.read(max_bytes + 1)
+
+
 def remover_arquivo_supabase(value):
     from urllib.parse import unquote
 
@@ -142,4 +157,4 @@ def resolver_arquivo_supabase(value, expires_in=3600, download=False):
     if not value or not value.startswith(PRIVATE_MARKER):
         return value
     url = resolver_arquivos_supabase([value], expires_in).get(value, '')
-    return f'{url}&download=' if url and download else url
+    return f'{url}&download={quote(download if isinstance(download, str) else "", safe="")}' if url and download else url

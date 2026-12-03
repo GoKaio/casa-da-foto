@@ -124,6 +124,8 @@
           <!-- BOTÃO PRINCIPAL COM LINK DIRETO DO GOOGLE DRIVE -->
           <div class="flex flex-column align-center justify-center">
             <p class="entrega-state" id="entregaLoadState" role="status">Carregando a entrega…</p>
+            <button type="button" id="btnBaixarZip" class="studio-btn" hidden>Baixar fotos em ZIP</button>
+            <p id="zipEntregaStatus" role="status" class="proof-zip-status"></p>
             <a id="btnBaixarDrive" hidden target="_blank" rel="noopener noreferrer" class="btn-download-drive-hero">
               <!-- Ícone Google Drive em SVG de Alta Fidelidade -->
               <svg class="drive-icon-svg" viewBox="0 0 87.3 78" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -275,6 +277,7 @@
   </div>
 
   <script src="/app.js"></script>
+  <script src="/gallery-zip.js"></script>
   <script>
     // Lógica da Página de Entrega
     let entregaData = null;
@@ -332,6 +335,7 @@
       state.hidden = false;
       state.textContent = 'Carregando a entrega…';
       document.getElementById('btnBaixarDrive').hidden = true;
+      document.getElementById('btnBaixarZip').hidden = true;
       document.getElementById('btnCopiarLink').hidden = true;
       document.getElementById('drivePendenteAviso').style.display = 'none';
       document.getElementById('cardMensagemPersonalizada').style.display = 'none';
@@ -449,6 +453,7 @@
       else btnDrive.removeAttribute('href');
 
       const temFotos = data.fotos?.some(f => f.download_url);
+      document.getElementById('btnBaixarZip').hidden = !temFotos;
       avisoPendente.style.display = temDrive || temFotos ? 'none' : 'block';
       avisoPendente.textContent = data.download_disponivel
         ? 'Os arquivos desta entrega ainda não estão disponíveis.'
@@ -461,6 +466,47 @@
       // Renderiza Grid de Fotos
       renderizarFotosGrid(data.fotos || []);
     }
+
+    document.getElementById('btnBaixarZip').addEventListener('click', async event => {
+      const button = event.currentTarget;
+      const status = document.getElementById('zipEntregaStatus');
+      const id = currentGalId;
+      const name = `casa-da-foto-${id}.zip`;
+      let writer;
+      button.disabled = true;
+      status.textContent = 'Preparando o download…';
+      try {
+        if (window.showSaveFilePicker && window.self === window.top) {
+          try {
+            const handle = await window.showSaveFilePicker({ suggestedName: name });
+            writer = await handle.createWritable();
+          } catch (error) {
+            if (error.name !== 'SecurityError') throw error;
+          }
+        }
+        const { arquivos } = await studioRequest(`/api/entrega/${id}/zip`);
+        const parts = [];
+        let size = 0;
+        await escreverZipStudio(arquivos, async ({url, nome}) => {
+          const result = await fetch(new URL(url, location.origin), {referrerPolicy: 'no-referrer'});
+          if (!result.ok) throw new Error(`Não foi possível baixar ${nome}.`);
+          return result.arrayBuffer();
+        }, async bytes => {
+          if (writer) return writer.write(bytes);
+          size += bytes.length;
+          if (size > 512 * 1024 * 1024) throw new Error('O lote é grande para este navegador. Baixe as fotos individualmente.');
+          parts.push(bytes);
+        }, (n, total) => { status.textContent = `Preparando ZIP · ${n} de ${total} fotos`; });
+        if (writer) await writer.close();
+        else window.salvarArquivoStudio(new Blob(parts, {type:'application/zip'}), name);
+        status.textContent = 'ZIP preparado.';
+      } catch (error) {
+        if (writer) await writer.abort().catch(() => {});
+        status.textContent = error.name === 'AbortError' ? 'Download cancelado.' : error.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
 
     function renderizarFotosGrid(fotos) {
       const grid = document.getElementById('gridFotosEntrega');

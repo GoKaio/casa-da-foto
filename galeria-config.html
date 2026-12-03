@@ -16,7 +16,7 @@
 
   <link rel="stylesheet" href="/styles.css">
 </head>
-<body class="studio-site studio-ui">
+<body class="studio-site studio-ui gallery-settings-page">
 
   <!-- Full-Width Fluid Wrapper -->
   <div class="site-wrapper" id="siteWrapper">
@@ -57,13 +57,13 @@
           <!-- Seletor Rápido de Galeria / Nova Galeria -->
           <div class="sidebar-gallery-switcher sidebar-gallery-field">
             <label for="selectGaleriaAtivaConfig" class="block text-bold text-brown select-galeria-ativa-config-label">
-              📁 Galeria Selecionada
+              Trocar galeria
             </label>
             <div class="flex align-center sidebar-gallery-row">
               <select id="selectGaleriaAtivaConfig" onchange="window.trocarGaleriaConfigAtiva(this.value)" class="flex-grow white-surface text-semibold">
                 <option value="">Carregando galerias...</option>
               </select>
-              <button type="button" onclick="window.abrirModalNovoProjeto ? window.abrirModalNovoProjeto() : window.location.href='projetos.html?novo=1'" title="Cadastrar Nova Galeria" onmouseover="this.style.background='#6B4423'" onmouseout="this.style.background='#8C5F35'" class="inline-flex align-center justify-center text-bold sidebar-gallery-create">
+              <button type="button" onclick="window.abrirModalNovoProjeto ? window.abrirModalNovoProjeto() : window.location.href='projetos.html?novo=1'" aria-label="Criar galeria" class="inline-flex align-center justify-center text-bold sidebar-gallery-create">
                 +
               </button>
             </div>
@@ -319,7 +319,7 @@
                     </div>
                   </div>
                   <div>
-                    <input type="file" id="inputUploadFotosGaleria" multiple accept="image/*" onchange="uploadFotosParaGaleria(this)" class="initially-hidden">
+                    <input type="file" id="inputUploadFotosGaleria" multiple accept=".jpg,.jpeg,.jfif,.png,.webp,.gif" onchange="uploadFotosParaGaleria(this)" class="initially-hidden">
                     <button type="button" class="btn-salvar-admin nowrap gallery-upload-button" onclick="document.getElementById('inputUploadFotosGaleria').click()">
                       + Selecionar Fotos do PC
                     </button>
@@ -439,18 +439,26 @@
               <!-- Bloco 1: Regras de seleção -->
               <div class="admin-card-panel">
                 <h3 class="panel-title">Regras de seleção</h3>
-                <p class="panel-desc">Configure o limite do pacote e o valor de cada foto extra selecionada pelo cliente.</p>
+                <div class="form-row-2col">
+                  <label class="field-label">Modo de seleção
+                    <select name="modo_selecao" class="field-select"><option value="pacote">Por pacote</option><option value="livre">Livre</option></select>
+                  </label>
+                  <label class="field-label">Mínimo obrigatório do pacote
+                    <input type="number" name="minimo_pacote" class="field-input" min="0" max="10000" value="0">
+                  </label>
+                </div>
 
                 <div class="form-row-2col">
                   <div>
-                    <label class="field-label">Fotos incluídas no pacote</label>
-                    <input type="number" id="inputLimitePacote" class="field-input" value="10" min="1">
+                    <label class="field-label" for="inputLimitePacote">Fotos incluídas no pacote</label>
+                    <input type="number" id="inputLimitePacote" name="limite_pacote" class="field-input" value="10" min="1">
                   </div>
                   <div>
-                    <label class="field-label">Valor por Foto Extra (R$)</label>
-                    <input type="number" step="0.50" min="0" id="inputValorFotoExtra" class="field-input" placeholder="25.00" value="25.00">
+                    <label class="field-label" for="inputValorFotoExtra">Valor por foto extra (R$)</label>
+                    <input type="number" step="0.01" min="0" id="inputValorFotoExtra" name="valor_foto_extra" class="field-input" placeholder="25.00" value="25.00">
                   </div>
                 </div>
+                <label class="toggle-item-row"><span>Exigir confirmação do valor das extras</span><input type="checkbox" name="confirmar_extras" checked></label>
 
                 <div class="toggle-item-row mt-md">
                   <div class="toggle-label-wrap">
@@ -458,7 +466,7 @@
                     <span>O cliente pode marcar fotos além do limite do pacote com cálculo do valor em tempo real.</span>
                   </div>
                   <label class="switch-toggle">
-                    <input type="checkbox" id="chkPermitirExtras" checked>
+                    <input type="checkbox" id="chkPermitirExtras" name="permitir_extras" checked>
                     <span class="switch-slider"></span>
                   </label>
                 </div>
@@ -474,7 +482,7 @@
               <div class="admin-card-panel export-panel">
                 <div class="flex space-between align-center mb-sm wrap gap-sm">
                   <h3 class="panel-title margin-none flex align-center gap-sm">
-                    📁 Fotos Escolhidas pelo Cliente (Windows 10 e 11)
+                    Exportar nomes das fotos selecionadas
                   </h3>
                   <div class="flex align-center export-refresh">
                     <span class="preview-pill-tag text-bold" id="badgeTotalEscolhidas">0 escolhidas</span>
@@ -495,6 +503,9 @@
                 </div>
 
                 <div class="flex wrap mb-md export-actions">
+                  <button type="button" class="studio-btn" onclick="copiarFormatoBusca('lightroom')">Copiar para Lightroom</button>
+                  <button type="button" class="studio-btn" onclick="copiarFormatoBusca('finder')">Copiar lista para Finder</button>
+                  <button type="button" class="studio-btn" onclick="baixarNomesSelecionados()">Baixar lista TXT</button>
                   <button type="button" onclick="copiarFormatoBusca('windows')" class="btn-salvar-admin btn-salvar-admin-button-10">
                     📋 Copiar para Busca no Windows (10 e 11)
                   </button>
@@ -837,13 +848,7 @@
                     <span class="switch-slider"></span>
                   </span>
                 </label>
-                <div class="form-field-group">
-                  <label class="field-label" for="quandoDisponibilizar">Quando disponibilizar</label>
-                  <select id="quandoDisponibilizar" name="quando_disponibilizar" class="field-select">
-                    <option>Após revisão e aprovação do fotógrafo</option>
-                    <option>Imediatamente</option>
-                  </select>
-                </div>
+                <p class="panel-desc">A entrega fica disponível após mudar o status para Pronta para entrega ou Finalizada.</p>
                 <div class="form-field-group">
                   <label class="field-label" for="fotosLiberadas">Fotos liberadas para download individual</label>
                   <select id="fotosLiberadas" name="fotos_liberadas" class="field-select">
@@ -856,7 +861,7 @@
                   <input id="prazoDownloadDias" name="prazo_download_dias" class="field-input" type="number" min="0" value="30">
                   <p class="field-hint-caption">Use 0 para liberar sem prazo. O prazo vale para acesso pela página de entrega.</p>
                 </div>
-                <p class="panel-desc">Adicione os arquivos finais, as versões para redes sociais ou o ZIP à pasta compartilhada no Google Drive.</p>
+                <p class="panel-desc">A página de entrega oferece download individual e em ZIP. O Google Drive também pode ser usado para entregar arquivos finais adicionais.</p>
               </div>
 
               <div class="admin-bottom-actions-row">
@@ -909,13 +914,24 @@
               <div class="admin-card-panel">
                 <h3 class="panel-title">Opções visuais</h3>
                 <div class="form-row-2col">
+                  <label class="field-label">Tema
+                    <select name="tema_visual" class="field-select"><option value="claro">Claro</option><option value="escuro">Escuro</option></select>
+                  </label>
+                  <label class="field-label">Cor de destaque <input type="color" name="cor_destaque" value="#74442f" class="field-input"></label>
+                  <label class="field-label">Proporção das miniaturas
+                    <select name="proporcao_fotos" class="field-select"><option>4:3</option><option>3:2</option><option>1:1</option><option>2:3</option></select>
+                  </label>
+                </div>
+                <label class="toggle-item-row"><span>Exibir marca d’água durante a prova</span><input name="marca_dagua" type="checkbox" checked></label>
+                <label class="toggle-item-row"><span>Bloquear clique direito e arrastar imagens durante a prova</span><input name="bloquear_clique" type="checkbox" checked></label>
+                <div class="form-row-2col">
                   <div>
                     <label class="field-label">Organização das fotos</label>
                     <select name="organizacao_fotos" class="field-select"><option selected>Grade regular</option></select>
                   </div>
                   <div>
                     <label class="field-label">Espaçamento</label>
-                    <select name="espacamento" class="field-select"><option selected>Confortável</option></select>
+                    <select name="espacamento" class="field-select"><option>Confortável</option><option>Compacto</option><option>Amplo</option></select>
                   </div>
                 </div>
                 <div class="toggle-item-row">
@@ -931,6 +947,18 @@
                     <span>Usa o texto definido em Dados da galeria.</span>
                   </div>
                   <label class="switch-toggle"><input name="mostrar_boas_vindas" type="checkbox" checked><span class="switch-slider"></span></label>
+                </div>
+              </div>
+
+              <div class="admin-card-panel" id="painelPresetsGaleria">
+                <h3 class="panel-title">Presets de galeria</h3>
+                <form id="formPresetGaleria" class="proof-form">
+                  <label class="field-label">Nome do preset <input maxlength="80" name="nome" required class="field-input"></label>
+                  <button type="submit" class="studio-btn">Salvar configurações da galeria como preset</button>
+                </form>
+                <div class="proof-form">
+                  <label class="field-label">Preset salvo <select id="presetGaleriaAtiva" class="field-select"></select></label>
+                  <div class="proof-actions"><button id="btnAplicarPreset" type="button" class="studio-btn">Aplicar</button><button id="btnExcluirPreset" type="button" class="studio-btn">Excluir preset</button></div>
                 </div>
               </div>
 

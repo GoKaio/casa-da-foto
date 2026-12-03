@@ -353,186 +353,43 @@ document.addEventListener('DOMContentLoaded', async () => {
 
 
 
-  // ============================================================================
-  // 3. PROTEÇÃO ANTI-CÓPIA DA GALERIA DO CLIENTE
-  // ============================================================================
-  // Ativa APENAS na galeria do cliente (escolha-fotos.html).
-  // Fotógrafo/admin NÃO são afetados — podem inspecionar livremente.
-  // ============================================================================
-  (function ativarProtecaoAntiCopia() {
-    const isGaleriaCliente = !!document.querySelector('.proofing-cards-grid, #photosGrid');
-    if (!isGaleriaCliente) return;
-
-    if (isStaff) return;
-
-    // ── 1. Bloqueia clique direito / menu de contexto nas imagens ────────
-    document.addEventListener('contextmenu', function(e) {
-      const alvo = e.target;
-      if (alvo && (alvo.tagName === 'IMG' || alvo.closest('.proofing-thumb-wrapper, .proofing-card'))) {
-        e.preventDefault();
-        e.stopPropagation();
-        mostrarAvisoProtecao('\uD83D\uDD12 Imagens protegidas — direitos reservados ao estúdio.');
-        return false;
-      }
-    }, true);
-
-    // ── 2. Bloqueia drag-and-drop de imagens ─────────────────────────────
-    document.addEventListener('dragstart', function(e) {
-      if (e.target && e.target.tagName === 'IMG') {
-        e.preventDefault();
-        return false;
-      }
-    }, true);
-
-    // ── 3. Atalhos de teclado bloqueados na galeria ───────────────────────
-    document.addEventListener('keydown', function(e) {
-      const tecla = (e.key || '').toLowerCase();
-      const ctrl  = e.ctrlKey || e.metaKey;
-
-      if (e.key === 'PrintScreen' || e.key === 'F13') {
-        e.preventDefault();
-        return false;
-      }
-      if (ctrl && !e.shiftKey && tecla === 's') { e.preventDefault(); return false; }
-      if (ctrl && e.shiftKey  && tecla === 's') { e.preventDefault(); return false; }
-      if (ctrl && tecla === 'p') {
-        e.preventDefault();
-        mostrarAvisoProtecao('🔒 Impressão bloqueada nesta galeria protegida.');
-        return false;
-      }
-      if (e.key === 'F12') { e.preventDefault(); return false; }
-      if (ctrl && tecla === 'u') { e.preventDefault(); return false; }
-      if (ctrl && e.shiftKey && (tecla === 'i' || tecla === 'j')) { e.preventDefault(); return false; }
-    }, true);
-
-    // ── MÓDULO 3: Dissuasão de Captura via keyup no PrintScreen ──────────
-    window.addEventListener('keyup', function(e) {
-      if (e.key === 'PrintScreen' || e.code === 'PrintScreen' || e.keyCode === 44) {
-        // Aplica classe com blur de 25px no container por 2 segundos
-        const container = document.querySelector('.proofing-cards-grid, #photosGrid, main') || document.body;
-        container.classList.add('screen-blur-25px');
-        setTimeout(function() {
-          container.classList.remove('screen-blur-25px');
-        }, 2000);
-
-        mostrarAvisoProtecao('🔒 Imagens protegidas por direitos autorais.');
-      }
-    });
-
-    // ── MÓDULO 3: Blur imediato caso a janela perca o foco (window.onblur / visibilitychange) ──
-    window.addEventListener('blur', function() {
-      const container = document.querySelector('.proofing-cards-grid, #photosGrid, main') || document.body;
-      container.classList.add('window-unfocused-blur');
-    });
-
-    window.addEventListener('focus', function() {
-      const container = document.querySelector('.proofing-cards-grid, #photosGrid, main') || document.body;
-      container.classList.remove('window-unfocused-blur');
-    });
-
-    document.addEventListener('visibilitychange', function() {
-      const container = document.querySelector('.proofing-cards-grid, #photosGrid, main') || document.body;
-      if (document.hidden) {
-        container.classList.add('window-unfocused-blur');
-      } else {
-        container.classList.remove('window-unfocused-blur');
-      }
-    });
-
-    // ── 5. Bloqueia seleção de texto na grade de fotos ────────────────────
-    function bloquearSelecaoNaGrade() {
-      const grade = document.querySelector('.proofing-cards-grid, #photosGrid');
-      if (grade) {
-        grade.addEventListener('selectstart', function(e) { e.preventDefault(); return false; });
-      }
-    }
-    bloquearSelecaoNaGrade();
-    // Reaplica após cada renderização de fotos (MutationObserver)
-    const _observer = new MutationObserver(bloquearSelecaoNaGrade);
-    const _container = document.querySelector('.proofing-photos-col, main');
-    if (_container) _observer.observe(_container, { childList: true, subtree: true });
-
-    // ── Overlay de escurecimento (anti-PrintScreen do SO) ────────────────
-    let _blurOverlay = null;
-    function ativarOverscreenBlur(duracao) {
-      if (_blurOverlay) return;
-      _blurOverlay = document.createElement('div');
-      _blurOverlay.id = 'antiCopyBlurOverlay';
-      _blurOverlay.setAttribute('aria-hidden', 'true');
-      Object.assign(_blurOverlay.style, {
-        position: 'fixed', inset: '0', zIndex: '999999',
-        background: 'rgba(10, 6, 3, 0.97)',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        flexDirection: 'column', gap: '1rem',
-        backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)',
-        transition: 'opacity 0.25s ease', opacity: '0',
-        userSelect: 'none', pointerEvents: 'none'
+  if (isClient && document.querySelector('#selectionTop')) {
+    for (const event of ['contextmenu', 'dragstart']) {
+      document.addEventListener(event, e => {
+        if (window.galeriaDataCliente?.bloquear_clique && e.target.closest('img') &&
+            e.target.closest('#photosGrid, #appLightbox, #capaProva')) e.preventDefault();
       });
-      _blurOverlay.innerHTML = '<div style="text-align:center;color:#FAF5EE;font-family:sans-serif;max-width:380px;padding:2rem;">' +
-        '<div style="font-size:3rem;margin-bottom:1rem;">\uD83D\uDD12</div>' +
-        '<h2 style="font-size:1.25rem;font-weight:800;margin-bottom:0.5rem;color:#C59B6D;">Galeria Protegida</h2>' +
-        '<p style="font-size:0.88rem;opacity:0.85;line-height:1.6;margin:0;">As imagens desta galeria pertencem ao<br>' +
-        '<strong style="color:#E6CA65;">Est\u00fadio Casa da Foto</strong><br>e estão protegidas por direitos autorais.</p></div>';
-      document.body.appendChild(_blurOverlay);
-      requestAnimationFrame(function() { if (_blurOverlay) _blurOverlay.style.opacity = '1'; });
-      if (duracao) {
-        if (overlayTimeout) clearTimeout(overlayTimeout);
-        overlayTimeout = setTimeout(limparOverscreenBlur, duracao);
-      }
     }
-
-    function limparOverscreenBlur() {
-      if (_blurOverlay) {
-        _blurOverlay.style.opacity = '0';
-        var el = _blurOverlay;
-        setTimeout(function() { if (el && el.parentNode) el.parentNode.removeChild(el); }, 300);
-        _blurOverlay = null;
-      }
-      if (overlayTimeout) { clearTimeout(overlayTimeout); overlayTimeout = null; }
-    }
-
-    // ── Toast de aviso de proteção ───────────────────────────────────────
-    function mostrarAvisoProtecao(msg) {
-      if (typeof window.showToast === 'function') {
-        window.showToast(msg, 'warning');
-      } else {
-        var t = document.createElement('div');
-        Object.assign(t.style, {
-          position: 'fixed', bottom: '1.5rem', left: '50%', transform: 'translateX(-50%)',
-          background: '#2D1D14', color: '#FAF5EE', padding: '0.75rem 1.5rem',
-          borderRadius: '9999px', fontSize: '0.85rem', fontWeight: '700',
-          zIndex: '999998', boxShadow: '0 4px 20px rgba(0,0,0,0.4)',
-          border: '1px solid #C59B6D', maxWidth: '90vw', textAlign: 'center'
-        });
-        t.textContent = msg;
-        document.body.appendChild(t);
-        setTimeout(function() { t.remove(); }, 3000);
-      }
-    }
-  })();
+  }
 
   // ============================================================================
   // 3. TELA: ESCOLHA DE FOTOS (escolha-fotos.html)
   // ============================================================================
   const activeProofId = isClient ? activeGallery?.id : targetGalId;
   const picker = document.getElementById('minhasGalerias');
-  const galleryStatus = document.getElementById('statusMinhaGaleria');
-  if (picker && activeGallery) {
-    const select = document.getElementById('selectMinhaGaleria');
-    for (const gallery of galerias) {
-      const title = [gallery.nome, gallery.categoria, `#${gallery.id}`].filter(Boolean).join(' · ');
-      select.add(new Option(title, gallery.id));
-    }
-    select.value = activeGallery.id;
+  const galleryDeadline = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Cuiaba' });
+  const describeGallery = gallery => {
+    const prazo = Date.parse(gallery.prazo_iso);
+    const state = gallery.estado_cliente || gallery.status_galeria;
+    const showDeadline = Number.isFinite(prazo) && !gallery.download_disponivel && state !== 'Liberada para download';
+    return [state, showDeadline ? `Prazo: ${galleryDeadline.format(prazo)}` : ''].filter(Boolean).join(' · ');
+  };
+  const galleryHref = gallery => `/${gallery.estado_cliente === 'Liberada para download' ? 'entrega' : 'escolha-fotos'}.html?id=${Number(gallery.id)}`;
+  if (picker && activeGallery && galerias.length > 1) {
     picker.hidden = false;
-    select.disabled = galerias.length < 2;
-    select.addEventListener('change', () => {
-      window.location.assign(`/escolha-fotos.html?id=${encodeURIComponent(select.value)}`);
-    });
-    const { prazo_selecao: prazo, horario_prazo: hora, status_galeria: status } = activeGallery;
-    const prazoBR = prazo?.replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3/$2/$1');
-    galleryStatus.textContent = [status, prazoBR && !['sem prazo', '—'].includes(prazoBR.toLowerCase()) &&
-      `Prazo: ${prazoBR}${hora ? ` às ${hora}` : ''}`].filter(Boolean).join(' · ');
+    document.getElementById('totalMinhasGalerias').textContent = galerias.length;
+    const list = document.getElementById('listaMinhasGalerias');
+    for (const gallery of galerias) {
+      const card = document.createElement('a');
+      card.href = galleryHref(gallery);
+      const title = document.createElement('strong');
+      title.textContent = gallery.nome;
+      const info = document.createElement('span');
+      info.textContent = describeGallery(gallery);
+      card.append(title, info);
+      if (gallery.id === activeGallery.id) card.setAttribute('aria-current', 'page');
+      list.append(card);
+    }
   }
 
   const gridFotos = document.querySelector('.proofing-cards-grid');
@@ -550,7 +407,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     for (const item of galerias) {
       const link = document.createElement('a');
       link.className = 'studio-btn';
-      link.href = `/escolha-fotos.html?id=${encodeURIComponent(item.id)}`;
+      link.href = galleryHref(item);
       link.textContent = item.nome;
       state.append(link);
     }
@@ -562,6 +419,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       state.append(code);
     }
     gridFotos.replaceChildren(state);
+    document.querySelector('.photos-header-controls').hidden = true;
+    document.querySelector('.photos-search-bar-row').hidden = true;
+    document.querySelector('.grid-footer-meta').hidden = true;
     document.getElementById('btnEnviarSelecao').disabled = true;
     document.getElementById('selectionTop').hidden = true;
     document.querySelector('.proofing-summary-col').hidden = true;
@@ -578,6 +438,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     favoriteFilter.textContent = 'Favoritas';
     document.querySelector('.proofing-tabs-row').append(favoriteFilter);
     const tabsProof = document.querySelectorAll('.proofing-tabs-row .tab-filter-btn');
+    for (const tab of tabsProof) {
+      const count = document.createElement('span');
+      count.className = 'proof-filter-count';
+      tab.append(count);
+    }
     const searchPhotoInput = document.querySelector('.photo-search-input-pill input');
     const selectOrdem = document.getElementById('selectOrdemFotosCliente');
     let filtroAtual = 'todas';
@@ -595,97 +460,55 @@ document.addEventListener('DOMContentLoaded', async () => {
         fotosGlobais = data.fotos || [];
         window.fotosGlobaisCliente = fotosGlobais;
 
-        // Gerenciamento de Bloqueio e Liberação pelo Fotógrafo
-        const selectionSent = !!galData.selecao_bloqueada || galData.status_galeria === 'Seleção enviada';
-        const selectionUnavailable = galData.prazo_expirado || galData.pode_selecionar === false;
-        const isBloqueada = selectionSent || selectionUnavailable;
-        if (galleryStatus && galData.prazo_expirado && !galleryStatus.textContent.includes('Prazo encerrado')) {
-          galleryStatus.textContent += ' · Prazo encerrado';
+        document.body.classList.toggle('proof-dark', galData.tema_visual === 'escuro');
+        document.body.classList.toggle('proof-hide-number', galData.exibir_numero === 0);
+        document.body.classList.toggle('proof-no-extras', galData.modo_selecao === 'livre' || !galData.permitir_extras);
+        document.body.classList.toggle('proof-no-watermark', !galData.marca_dagua);
+        document.body.style.setProperty('--proof-accent', /^#[a-f0-9]{6}$/i.test(galData.cor_destaque) ? galData.cor_destaque : '#74442f');
+        document.body.style.setProperty('--proof-aspect', ['4:3', '3:2', '1:1', '2:3'].includes(galData.proporcao_fotos) ? galData.proporcao_fotos.replace(':', ' / ') : '4 / 3');
+        document.body.dataset.proofSpacing = galData.espacamento || '';
+        const cover = document.getElementById('capaProva');
+        const coverImage = cover.querySelector('img');
+        coverImage.onerror = () => {
+          coverImage.hidden = true;
+          cover.classList.remove('proof-cover-with-image');
+        };
+        const source = galData.foto_capa?.includes('assets/logo/logo.png') ? '' : galData.foto_capa;
+        const coverUrl = source || fotosGlobais[0]?.arquivo;
+        if (coverUrl) coverImage.src = coverUrl;
+        coverImage.hidden = !coverUrl;
+        cover.classList.toggle('proof-cover-with-image', Boolean(coverUrl));
+        cover.querySelector('h1').textContent = galData.nome;
+        document.getElementById('statusMinhaGaleria').textContent = describeGallery(galData);
+        document.getElementById('mensagemCapaProva').textContent = galData.mostrar_boas_vindas ? galData.mensagem_acesso || '' : '';
+        cover.hidden = false;
+
+        const locked = Boolean(isStaff || galData.selecao_bloqueada || galData.prazo_expirado ||
+          galData.pode_selecionar === false || galData.entrega_liberada);
+        window.galeriaBloqueadaCliente = locked;
+        document.body.classList.toggle('proof-readonly', locked);
+        document.getElementById('mobileStickyActionBar').hidden = locked;
+        const banner = document.getElementById('containerStatusBannerCliente');
+        banner.classList.toggle('proof-notice', locked || isStaff || galData.status_galeria === 'Liberada para ajustes');
+        banner.replaceChildren();
+        if (isStaff) {
+          banner.append('Prévia do cliente · ');
+          const link = document.createElement('a');
+          link.href = `/galeria-config.html?id=${galId}`;
+          link.textContent = 'Configurar galeria';
+          banner.append(link);
         }
-        window.galeriaBloqueadaCliente = isBloqueada;
-
-        const bannerContainer = document.getElementById('containerStatusBannerCliente');
-        if (bannerContainer) {
-          if (selectionUnavailable && !selectionSent) {
-            bannerContainer.textContent = galData.prazo_expirado
-              ? 'O prazo de seleção desta galeria foi encerrado.' : 'Esta galeria está disponível para visualização.';
-            document.getElementById('btnEnviarSelecao').disabled = true;
-            const sticky = document.querySelector('#mobileStickyActionBar .bar-btn');
-            if (sticky) sticky.disabled = true;
-          } else if (selectionSent) {
-            bannerContainer.innerHTML = `
-              <div style="background: linear-gradient(135deg, #2D1D14 0%, #452D1E 100%); border: 1.5px solid #C59B6D; border-radius: 14px; padding: 1.15rem 1.4rem; margin-bottom: 1.25rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; color: #FAF5EE; box-shadow: 0 4px 18px rgba(0,0,0,0.25); flex-wrap: wrap;">
-                <div style="display: flex; align-items: center; gap: 0.85rem;">
-                  <span style="font-size: 1.8rem;">🔒</span>
-                  <div>
-                    <strong style="display: block; font-size: 1rem; color: #E6CA65; margin-bottom: 2px;">Seleção Enviada e em Análise pelo Fotógrafo</strong>
-                    <span style="font-size: 0.82rem; color: #FAF5EE; opacity: 0.92; line-height: 1.4;">Suas fotos foram enviadas com sucesso e a seleção está temporariamente bloqueada para alterações. Se for preciso ajustar alguma foto escolhida, aguarde a liberação do estúdio.</span>
-                  </div>
-                </div>
-                <span style="background: #2E7D32; color: #FFF; font-size: 0.74rem; font-weight: 800; padding: 6px 14px; border-radius: 9999px; text-transform: uppercase; white-space: nowrap; letter-spacing: 0.04em;">✓ Em Análise</span>
-              </div>
-            `;
-            const btnSendMain = document.getElementById('btnEnviarSelecao');
-            if (btnSendMain) {
-              btnSendMain.disabled = true;
-              btnSendMain.innerHTML = '<span>🔒 Seleção Enviada ao Fotógrafo</span>';
-              btnSendMain.style.background = '#4A3224';
-              btnSendMain.style.cursor = 'not-allowed';
-            }
-            const btnSticky = document.querySelector('#mobileStickyActionBar .bar-btn');
-            if (btnSticky) {
-              btnSticky.disabled = true;
-              btnSticky.innerHTML = '🔒 Em Análise';
-              btnSticky.style.background = '#4A3224';
-            }
-          } else if (galData && galData.status_galeria === 'Liberada para ajustes') {
-            bannerContainer.innerHTML = `
-              <div style="background: linear-gradient(135deg, #1B3B22 0%, #2E7D32 100%); border: 1.5px solid #81C784; border-radius: 14px; padding: 1.15rem 1.4rem; margin-bottom: 1.25rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; color: #FAF5EE; box-shadow: 0 4px 18px rgba(0,0,0,0.25); flex-wrap: wrap;">
-                <div style="display: flex; align-items: center; gap: 0.85rem;">
-                  <span style="font-size: 1.8rem;">🔓</span>
-                  <div>
-                    <strong style="display: block; font-size: 1rem; color: #FFF; margin-bottom: 2px;">Galeria Liberada para Ajustes pelo Fotógrafo!</strong>
-                    <span style="font-size: 0.82rem; color: #E8F5E9; line-height: 1.4;">O estúdio liberou sua seleção para que você possa alterar ou adicionar novas fotos. Quando terminar suas escolhas, envie novamente.</span>
-                  </div>
-                </div>
-                <button type="button" onclick="window.iniciarModalEnviarSelecao()" style="background: #FFF; color: #1B3B22; font-size: 0.78rem; font-weight: 800; padding: 7px 16px; border-radius: 9999px; border:none; cursor:pointer; white-space: nowrap; transition: transform 0.2s;">
-                  Reenviar Escolha ✈
-                </button>
-              </div>
-            `;
-          } else {
-            bannerContainer.innerHTML = '';
-          }
-
-          if (isFoto || isAdmin) {
-            const nomeFoto = escapeHtml(user?.nome || 'Fotógrafo');
-            bannerContainer.innerHTML = `
-              <div style="background: linear-gradient(135deg, #1C110A 0%, #352319 100%); border: 1.5px solid #C59B6D; border-radius: 14px; padding: 1.15rem 1.4rem; margin-bottom: 1.25rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; color: #FAF5EE; box-shadow: 0 4px 18px rgba(0,0,0,0.25); flex-wrap: wrap;">
-                <div style="display: flex; align-items: center; gap: 0.85rem;">
-                  <span style="font-size: 1.8rem;">📷</span>
-                  <div>
-                    <strong style="display: block; font-size: 1rem; color: #C59B6D; margin-bottom: 2px;">Visualização do Fotógrafo · ${nomeFoto}</strong>
-                    <span style="font-size: 0.82rem; color: #FAF5EE; opacity: 0.92; line-height: 1.4;">Você está visualizando a seleção de fotos da galeria <strong>#${galId}</strong>. Você está conectado com uma conta do estúdio.</span>
-                  </div>
-                </div>
-                <div style="display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;">
-                  <a href="galeria-config.html?id=${galId}" style="background: rgba(197, 155, 109, 0.2); color: #FAF5EE; border: 1px solid #C59B6D; font-size: 0.78rem; font-weight: 700; padding: 7px 15px; border-radius: 9999px; text-decoration: none;">⚙ Configurar Galeria</a>
-                  <a href="projetos.html" style="background: #C59B6D; color: #1C110A; font-size: 0.78rem; font-weight: 800; padding: 7px 16px; border-radius: 9999px; text-decoration: none; box-shadow: 0 2px 8px rgba(0,0,0,0.2);">← Voltar aos Projetos</a>
-                </div>
-              </div>
-            ` + bannerContainer.innerHTML;
-          }
+        if (galData.download_disponivel) {
+          const link = document.createElement('a');
+          link.href = `/entrega.html?id=${galId}`;
+          link.textContent = 'Ver entrega e baixar fotos';
+          banner.append(link);
+        } else if (!isStaff && (locked || galData.status_galeria === 'Liberada para ajustes')) {
+          banner.append(galData.prazo_expirado ? 'Prazo de seleção encerrado.' :
+            galData.entrega_liberada ? 'O prazo de download encerrou.' :
+            galData.pode_selecionar === false ? 'Galeria disponível para visualização.' :
+            locked ? 'Seleção enviada. O estúdio pode reabrir para ajustes.' : 'O estúdio reabriu a seleção para ajustes.');
         }
-
-        const bc = document.getElementById('breadcrumbPathContainer');
-        if (bc && (isFoto || isAdmin)) {
-          const nomeFoto = escapeHtml(user?.nome || 'Fotógrafo');
-          bc.innerHTML = `
-            <span class="breadcrumb-path" style="color:#C59B6D;">Painel do Estúdio &gt; <strong style="color:#352319;">Seleção de Fotos (${nomeFoto})</strong></span>
-            <a href="projetos.html" style="font-size: 0.76rem; background: #C59B6D; color: #1C110A; font-weight: 800; padding: 4px 12px; border-radius: 9999px; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; box-shadow: 0 2px 8px rgba(0,0,0,0.2);">← Voltar aos Projetos</a>
-          `;
-        }
-
         totaisGaleria = data.totais;
         atualizarMetricas(totaisGaleria, galData);
         aplicarOrdenacaoERenderizar();
@@ -697,105 +520,53 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function atualizarMetricas(totais, galData) {
       if (!totais) return;
-      const valorFotoExtra = (galData && galData.valor_foto_extra != null) ? parseFloat(galData.valor_foto_extra) : 25.0;
-      const totalExtrasReais = (totais.extra || 0) * valorFotoExtra;
-      const restante = Math.max(0, totais.limite_pacote - totais.pacote);
+      const livre = galData.modo_selecao === 'livre';
       const selecionadas = totais.pacote + totais.extra;
-      const subtitulo = document.querySelector('.summary-subtitle');
-      if (subtitulo) subtitulo.textContent = `${selecionadas} ${selecionadas === 1 ? 'foto escolhida' : 'fotos escolhidas'}`;
-      const resumoRestante = document.getElementById('summaryPackageRemaining');
-      if (resumoRestante) resumoRestante.textContent = restante
-        ? `Restam ${restante} ${restante === 1 ? 'vaga' : 'vagas'} no pacote.`
-        : 'Pacote completo.';
-
-      // Cards de métricas superiores
-      const metricCards = document.querySelectorAll('.selection-metrics-grid .metric-card');
-      if (metricCards.length >= 4) {
-        const num0 = metricCards[0].querySelector('.metric-number');
-        if (num0) num0.textContent = totais.limite_pacote;
-        const num1 = metricCards[1].querySelector('.metric-number');
-        if (num1) num1.textContent = totais.pacote;
-        const num2 = metricCards[2].querySelector('.metric-number');
-        if (num2) num2.textContent = restante;
-        const num3 = metricCards[3].querySelector('.metric-number');
-        if (num3) num3.textContent = totais.extra;
+      const custo = galData.selecao_bloqueada && galData.pedido_extras_centavos != null
+        ? Number(galData.pedido_extras_centavos) : custoExtras(galData, totais.extra);
+      document.querySelectorAll('.selection-metrics-grid .metric-number').forEach((element, index) => {
+        element.textContent = [livre ? 'Livre' : totais.limite_pacote, selecionadas, formatoReais(custo), totais.extra][index];
+      });
+      const extraLabel = galData.permitir_extras ? `Extras: ${formatoReais(custoExtras(galData, 1))} por foto.` : 'O pacote não permite extras.';
+      const minimum = galData.minimo_pacote || 1;
+      const countLabel = value => `${value} ${value === 1 ? 'foto' : 'fotos'}`;
+      document.getElementById('captionGaleriaCliente').textContent = livre ? 'Seleção livre de fotos.' :
+        `Escolha pelo menos ${countLabel(minimum)}. O pacote inclui até ${countLabel(totais.limite_pacote)}. ${extraLabel}`;
+      document.querySelector('.summary-subtitle').textContent = `${selecionadas} de ${totais.total} fotos escolhidas`;
+      document.getElementById('summaryPackageRemaining').textContent = livre ? 'Escolha quantas fotos quiser.' :
+        `Mínimo para enviar: ${galData.minimo_pacote || 1}. Incluídas: até ${totais.limite_pacote}.`;
+      document.querySelector('.summary-progress-bar-fill').style.width =
+        `${Math.min(100, Math.round(totais.pacote / Math.max(1, livre ? totais.total : totais.limite_pacote) * 100))}%`;
+      document.querySelector('.summary-section-row .badge-counter').textContent =
+        livre ? totais.pacote : `${totais.pacote} de ${totais.limite_pacote}`;
+      document.querySelector('.summary-section-row .badge-extra').textContent = `${totais.extra} · ${formatoReais(custo)}`;
+      document.querySelector('.summary-total-box .total-header').textContent = !livre && galData.permitir_extras ?
+        `${selecionadas} foto(s) · ${formatoReais(custo)} em extras` : `${selecionadas} foto(s)`;
+      document.querySelector('.alert-box-info').textContent =
+        galData.permitir_extras ? `${formatoReais(custoExtras(galData, 1))} por foto extra` : 'O pacote não permite extras.';
+      document.querySelectorAll('.selected-pills-list').forEach((list, index) => {
+        list.replaceChildren(...fotosGlobais.filter(f => f.status === (index ? 'extra' : 'pacote')).map(f => {
+          const chip = document.createElement('span');
+          chip.className = 'photo-chip';
+          chip.textContent = f.numero;
+          return chip;
+        }));
+      });
+      document.getElementById('mobileBarInfo').textContent = `${selecionadas} foto(s) escolhida(s)`;
+      document.getElementById('mobileBarSub').textContent = !livre && galData.permitir_extras ?
+        `${totais.extra} extras · ${formatoReais(custo)}` : `${totais.total} fotos na galeria`;
+      for (const button of document.querySelectorAll('#btnEnviarSelecao, #mobileStickyActionBar .bar-btn')) {
+        button.disabled = window.galeriaBloqueadaCliente || !selecionadas || (!livre && totais.pacote < minimum);
       }
-
-      // Sidebar resumo
-      const fill = document.querySelector('.summary-progress-bar-fill');
-      if (fill) {
-        const pct = Math.min(100, Math.round((totais.pacote / (totais.limite_pacote || 1)) * 100));
-        fill.style.width = `${pct}%`;
-      }
-      const bPacote = document.querySelector('.summary-section-row .badge-counter');
-      if (bPacote) bPacote.textContent = `${totais.pacote} de ${totais.limite_pacote}`;
-      const bExtra = document.querySelector('.summary-section-row .badge-counter.badge-extra');
-      if (bExtra) bExtra.textContent = `${totais.extra} foto(s) · R$ ${totalExtrasReais.toFixed(2).replace('.', ',')}`;
-
-      const totalH = document.querySelector('.summary-total-box .total-header');
-      if (totalH) {
-        totalH.innerHTML = `Total para enviar &nbsp; ${totais.pacote} do pacote + ${totais.extra} extras (R$ ${totalExtrasReais.toFixed(2).replace('.', ',')})`;
-      }
-
-      const alertInfo = document.querySelector('.alert-box-info');
-      if (alertInfo) {
-        alertInfo.innerHTML = `ⓘ <strong>Valor por foto extra: R$ ${valorFotoExtra.toFixed(2).replace('.', ',')}</strong>.<br>Subtotal das ${totais.extra} fotos extras: <strong>R$ ${totalExtrasReais.toFixed(2).replace('.', ',')}</strong>.`;
-      }
-
-      // Lista de chips de fotos no pacote
-      const chipsLists = document.querySelectorAll('.selected-pills-list');
-      if (chipsLists.length > 0) {
-        const pacotes = fotosGlobais.filter(f => f.status === 'pacote');
-        chipsLists[0].innerHTML = pacotes.length > 0
-          ? pacotes.map(f => `<span class="photo-chip">${escapeHtml(f.numero)}</span>`).join(' ')
-          : '<span style="font-size:0.75rem; color:#888;">Nenhuma foto no pacote.</span>';
-      }
-
-      // Lista de chips de fotos extras
-      if (chipsLists.length > 1) {
-        const extras = fotosGlobais.filter(f => f.status === 'extra');
-        chipsLists[1].innerHTML = extras.length > 0
-          ? extras.map(f => `<span class="photo-chip">${escapeHtml(f.numero)}</span>`).join(' ')
-          : '<span style="font-size:0.75rem; color:#888;">Nenhuma foto extra.</span>';
-      }
-
-      // Atualiza Barra Flutuante Mobile e Legenda Dinâmica
-      const mInfo = document.getElementById('mobileBarInfo');
-      if (mInfo) mInfo.textContent = `${totais.pacote} de ${totais.limite_pacote} no pacote` + (totais.extra > 0 ? ` + ${totais.extra} extras` : '');
-      const mSub = document.getElementById('mobileBarSub');
-      if (mSub) {
-        if (totais.pacote >= totais.limite_pacote) {
-          mSub.textContent = 'Pacote completo! Pronto para enviar ✈';
-        } else {
-          mSub.textContent = `Restam ${restante} ${restante === 1 ? 'vaga' : 'vagas'} no pacote`;
-        }
-      }
-      const legPacote = document.getElementById('legendTextPacote');
-      if (legPacote) legPacote.textContent = `Conta entre as ${totais.limite_pacote} fotos incluídas no pacote`;
     }
 
     function renderizarCardsFotos(fotos) {
-      if (!fotosGlobais || fotosGlobais.length === 0) {
-        gridFotos.innerHTML = `
-          <div style="grid-column: 1 / -1; text-align: center; padding: 4.5rem 2rem; background: #FFFFFF; border-radius: 16px; border: 1.5px dashed #C4A482; box-shadow: 0 4px 16px rgba(0,0,0,0.03);">
-            <span style="font-size: 3rem; display: block; margin-bottom: 1rem;">📷</span>
-            <h3 style="color: #2D1D14; font-size: 1.35rem; font-weight: 800; margin-bottom: 0.5rem;">Sua galeria está sendo preparada!</h3>
-            <p style="color: #6B5E55; font-size: 0.92rem; max-width: 500px; margin: 0 auto; line-height: 1.6;">O estúdio está organizando as fotos do seu ensaio. Assim que os arquivos forem carregados no sistema, você poderá escolher suas fotos favoritas e extras com total facilidade.</p>
-          </div>
-        `;
-        const meta = document.getElementById('txtMetaExibidas');
-        if (meta) meta.textContent = '0 fotos disponíveis';
-        return;
-      }
-
-      if (!fotos || fotos.length === 0) {
-        gridFotos.innerHTML = `
-          <div style="grid-column: 1 / -1; text-align: center; padding: 3rem 1.5rem; background: #FFFFFF; border-radius: 12px; border: 1px solid #E8DDD0; color: #8C5F35;">
-            Nenhuma foto encontrada para este filtro.
-          </div>
-        `;
-        const meta = document.getElementById('txtMetaExibidas');
-        if (meta) meta.textContent = `0 de ${fotosGlobais.length} fotos exibidas`;
+      document.getElementById('btnSlideshowProva').disabled = !fotos.length;
+      if (!fotos.length) {
+        gridFotos.innerHTML = '<p class="proofing-state"></p>';
+        gridFotos.firstElementChild.textContent = fotosGlobais.length
+          ? 'Nenhuma foto neste filtro.' : 'O estúdio ainda não adicionou fotos a este ensaio.';
+        document.getElementById('txtMetaExibidas').textContent = `0 de ${fotosGlobais.length} fotos exibidas`;
         return;
       }
 
@@ -806,11 +577,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         const isPacote = f.status === 'pacote';
         const isExtra = f.status === 'extra';
         const favorite = Boolean(f.favoritada);
-        const tagStatus = isPacote ? 'No pacote' : isExtra ? 'Extra' : 'Disponível';
+        const tagStatus = isPacote ? (window.galeriaDataCliente.modo_selecao === 'livre' ? 'Selecionada' : 'No pacote') : isExtra ? 'Extra' : 'Disponível';
         const statusClass = isPacote ? 'tag-pacote' : isExtra ? 'tag-extra' : 'tag-disponivel';
 
         const floatingPillHtml = isPacote 
-          ? `<div class="photo-floating-pill pill-pacote"><span class="pill-icon">✓</span> <span>No Pacote</span></div>`
+          ? `<div class="photo-floating-pill pill-pacote"><span class="pill-icon">✓</span> <span>${tagStatus}</span></div>`
           : isExtra 
           ? `<div class="photo-floating-pill pill-extra"><span class="pill-icon">★</span> <span>Foto Extra</span></div>`
           : '';
@@ -837,22 +608,10 @@ document.addEventListener('DOMContentLoaded', async () => {
                 <span class="photo-status-tag ${statusClass}">${tagStatus}</span>
               </div>
               <div class="proof-actions-dual">
-                <button type="button" 
-                  class="btn-proof-toggle ${isPacote ? 'active-pacote' : ''}" 
-                  data-choice="pacote" aria-pressed="${isPacote}" ${window.galeriaBloqueadaCliente ? 'disabled' : ''}
-                  onclick="mudarStatusFoto(${f.id}, '${isPacote ? 'nao_selecionada' : 'pacote'}')"
-                  title="${isPacote ? 'Remover do pacote' : 'Incluir foto no pacote'}">
-                  <span class="toggle-icon">${isPacote ? '✓' : '+'}</span>
-                  <span>Pacote</span>
-                </button>
-                <button type="button" 
-                  class="btn-proof-toggle ${isExtra ? 'active-extra' : ''}" 
-                  data-choice="extra" aria-pressed="${isExtra}" ${window.galeriaBloqueadaCliente ? 'disabled' : ''}
-                  onclick="mudarStatusFoto(${f.id}, '${isExtra ? 'nao_selecionada' : 'extra'}')"
-                  title="${isExtra ? 'Remover dos extras' : 'Escolher como foto extra'}"
-                  ${!isExtra && window.galeriaDataCliente.permitir_extras === 0 ? 'disabled' : ''}>
-                  <span class="toggle-icon">${isExtra ? '★' : '+'}</span>
-                  <span>Extra</span>
+                <button type="button" class="btn-proof-toggle" data-choice="selecao"
+                  aria-pressed="${isPacote || isExtra}" ${window.galeriaBloqueadaCliente ? 'disabled' : ''}
+                  onclick="mudarStatusFoto(${f.id}, ${!isPacote && !isExtra})">
+                  ${isPacote || isExtra ? 'Desmarcar' : 'Selecionar'}
                 </button>
                 <button type="button" class="btn-proof-toggle" data-choice="favorita"
                   aria-pressed="${favorite}" ${window.galeriaBloqueadaCliente ? 'disabled' : ''}
@@ -860,6 +619,11 @@ document.addEventListener('DOMContentLoaded', async () => {
                   <span aria-hidden="true">${favorite ? '♥' : '♡'}</span>
                   <span>Favorita</span>
                 </button>
+                ${f.comentarios_count || window.galeriaDataCliente.permitir_comentarios ? `
+                <button type="button" class="btn-proof-toggle" data-comment="${f.id}">
+                  Comentários (${f.comentarios_count || 0})
+                </button>` : ''}
+
               </div>
             </div>
           </div>
@@ -870,10 +634,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     function aplicarOrdenacaoERenderizar() {
       const val = selectOrdem.value;
       const query = searchPhotoInput.value.trim().toLowerCase();
-      const lista = fotosGlobais.filter(f =>
-        (filtroAtual === 'todas' || (filtroAtual === 'favorita' ? f.favoritada : f.status === filtroAtual)) &&
-        (f.numero || '').toLowerCase().includes(query)
+      const results = fotosGlobais.filter(f =>
+        [f.numero, f.nome_arquivo, f.titulo].some(value => String(value || '').toLowerCase().includes(query))
       );
+      const counts = {todas: results.length, selecionadas: 0, nao_selecionada: 0, extra: 0, favorita: 0, comentarios: 0};
+      const lista = results.filter(foto => {
+        const filters = [foto.status === 'nao_selecionada' ? 'nao_selecionada' : 'selecionadas'];
+        if (foto.status === 'extra') filters.push('extra');
+        if (foto.favoritada) filters.push('favorita');
+        if (foto.comentarios_count > 0) filters.push('comentarios');
+        for (const key of filters) counts[key]++;
+        return filtroAtual === 'todas' || filters.includes(filtroAtual);
+      });
+      for (const tab of tabsProof) tab.lastElementChild.textContent = counts[tab.dataset.filter];
 
       if (val === 'decrescente') {
         lista.sort((a, b) => (b.numero || '').localeCompare(a.numero || '', undefined, { numeric: true }));
@@ -888,8 +661,25 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       renderizarCardsFotos(lista);
     }
+    window.atualizarFiltroComentarios = aplicarOrdenacaoERenderizar;
 
+    document.getElementById('btnSlideshowProva').addEventListener('click', () => {
+      const first = gridFotos.querySelector('.proofing-card .thumb-zoom-icon');
+      if (!first) return;
+      first.click();
+      setSlideshow(true);
+    });
     gridFotos.addEventListener('click', event => {
+      const comment = event.target.closest('[data-comment]');
+      if (comment) {
+        window.abrirComentariosFoto(galId, Number(comment.dataset.comment),
+          Boolean(window.galeriaDataCliente.permitir_comentarios && !window.galeriaBloqueadaCliente), count => {
+            const foto = fotosGlobais.find(f => f.id === Number(comment.dataset.comment));
+            if (foto) foto.comentarios_count = count;
+            aplicarOrdenacaoERenderizar();
+          });
+        return;
+      }
       const thumb = event.target.closest('.proofing-thumb-wrapper');
       if (!thumb) return;
       const foto = fotosGlobais.find(f => f.id == thumb.closest('.proofing-card').dataset.id);
@@ -910,19 +700,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
     });
 
-    const steps = [document.getElementById('pillPasso1'), document.getElementById('pillPasso2')];
-    steps.forEach((button, index) => {
-      button.addEventListener('click', () => {
-        steps.forEach(step => {
-          step.className = step === button ? 'step-pill-active' : 'step-pill-inactive';
-          step.setAttribute('aria-pressed', String(step === button));
-        });
-        const target = index === 0 ? searchPhotoInput : document.getElementById('btnEnviarSelecao');
-        target.scrollIntoView({ block: 'center' });
-        target.focus({ preventScroll: true });
-      });
-    });
-
     window.mudarStatusFoto = async function(id, novoStatus, favoritada) {
       if (window.galeriaBloqueadaCliente || salvandoSelecaoCliente) return false;
       const item = fotosGlobais.find(foto => foto.id == id);
@@ -934,7 +711,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const res = await fetch(`/api/galeria/${galId}/fotos/${id}/status`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status: novoStatus, favoritada })
+          body: JSON.stringify(typeof novoStatus === 'boolean' ? { selecionada: novoStatus } : { status: novoStatus, favoritada })
         });
         const result = await res.json();
         if (!res.ok || !result.success) {
@@ -943,7 +720,11 @@ document.addEventListener('DOMContentLoaded', async () => {
           return false;
         }
 
-        item.status = result.status;
+        if (result.statuses) {
+          for (const foto of fotosGlobais) foto.status = result.statuses[foto.id] || 'nao_selecionada';
+        } else {
+          item.status = result.status;
+        }
         if (favoritada !== undefined) item.favoritada = result.favoritada ?? favoritada;
         totaisGaleria.pacote = result.pacote;
         totaisGaleria.extra = result.extra;
@@ -963,13 +744,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     };
 
-    // Botão Enviar Seleção ao Fotógrafo (Abre modal oficial de confirmação)
-    const btnEnviar = document.getElementById('btnEnviarSelecao');
-    if (btnEnviar) {
-      btnEnviar.onclick = (e) => {
-        if (e) e.preventDefault();
-        window.iniciarModalEnviarSelecao();
-      };
+    for (const button of document.querySelectorAll('#btnEnviarSelecao, #mobileStickyActionBar .bar-btn')) {
+      button.addEventListener('click', () => window.iniciarModalEnviarSelecao());
     }
 
     carregarFotos();
@@ -1560,7 +1336,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           if (!Object.hasOwn(data, field.name) || field.name === 'senha_galeria') continue;
           if (field.type === 'radio') field.checked = field.value === String(data[field.name]);
           else if (field.type === 'checkbox') field.checked = Boolean(data[field.name]);
-          else field.value = data[field.name] ?? '';
+          else field.value = field.name === 'tema_visual' && data[field.name] !== 'escuro' ? 'claro' : data[field.name] ?? '';
         }
         if (data) {
           document.querySelectorAll('#imgPreviewCapaDesign, #imgPreviewCapaGaleriaLateral, #fotoCapaResumo').forEach(image => {
@@ -1794,52 +1570,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       revoke.addEventListener('click', () => salvarCodigo(''));
     }
 
-    // Função de alta eficiência para compactar fotos antes do envio (permanece muito abaixo do limite de 4.5MB da Vercel)
-    async function otimizarFotoParaUpload(file, maxDimension = 1600, quality = 0.78) {
-      if (!file.type || !file.type.startsWith('image/')) return file;
-      if (file.type === 'image/svg+xml' || (file.type === 'image/gif' && file.size < 500 * 1024)) return file;
-
-      return new Promise((resolve) => {
-        const reader = new FileReader();
-        reader.onload = (e) => {
-          const img = new Image();
-          img.onload = () => {
-            let width = img.width;
-            let height = img.height;
-            if (width > maxDimension || height > maxDimension) {
-              if (width > height) {
-                height = Math.round((height * maxDimension) / width);
-                width = maxDimension;
-              } else {
-                width = Math.round((width * maxDimension) / height);
-                height = maxDimension;
-              }
-            }
-            const canvas = document.createElement('canvas');
-            canvas.width = width;
-            canvas.height = height;
-            const ctx = canvas.getContext('2d');
-            ctx.imageSmoothingEnabled = true;
-            ctx.imageSmoothingQuality = 'high';
-            ctx.drawImage(img, 0, 0, width, height);
-            canvas.toBlob((blob) => {
-              if (blob) {
-                const cleanName = file.name.replace(/\.[^/.]+$/, "") + ".jpg";
-                resolve(new File([blob], cleanName, { type: 'image/jpeg' }));
-              } else {
-                resolve(file);
-              }
-            }, 'image/jpeg', quality);
-          };
-          img.onerror = () => resolve(file);
-          img.src = e.target.result;
-        };
-        reader.onerror = () => resolve(file);
-        reader.readAsDataURL(file);
-      });
-    }
-
-    // ── SUBIR FOTOS PARA A GALERIA DO CLIENTE COM MÁXIMA LEVEZA (ANTI-LIMIT VERCEL) ──
     window.uploadFotosParaGaleria = async function(input) {
       const files = input.files;
       const id = galConfigId;
@@ -1876,7 +1606,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (progressBox) progressBox.style.display = 'block';
       if (bar) bar.style.width = '5%';
       if (pctTxt) pctTxt.textContent = '5%';
-      if (statusTxt) statusTxt.textContent = `Otimizando e preparando ${filesParaUpload.length} foto(s)...`;
+      if (statusTxt) statusTxt.textContent = `Preparando ${filesParaUpload.length} foto(s)…`;
 
       let totalSucesso = 0;
       const erros = [];
@@ -1886,15 +1616,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         const pct = Math.round(((i) / filesParaUpload.length) * 100);
         if (bar) bar.style.width = `${Math.max(8, pct)}%`;
         if (pctTxt) pctTxt.textContent = `${Math.max(8, pct)}%`;
-        if (statusTxt) statusTxt.textContent = `Otimizando foto ${i + 1} de ${filesParaUpload.length} (${file.name})...`;
+        if (statusTxt) statusTxt.textContent = `Enviando ${i + 1} de ${filesParaUpload.length} (${file.name})…`;
 
         try {
-          // Otimiza para max 1600px / qualidade 0.78 (~180KB - 300KB por foto)
-          const filePronto = await otimizarFotoParaUpload(file, 1600, 0.78);
-          if (statusTxt) statusTxt.textContent = `Enviando foto ${i + 1} de ${filesParaUpload.length}…`;
           const path = `/api/galeria/${id}/upload-fotos`;
           const upload = await studioRequest(`${path}/assinar`, studioJson('POST', {
-            filename: filePronto.name, tamanho: filePronto.size
+            filename: file.name, tamanho: file.size
           }));
 
           let data;
@@ -1902,21 +1629,23 @@ document.addEventListener('DOMContentLoaded', async () => {
             await new Promise((resolve, reject) => {
               const request = new XMLHttpRequest();
               request.open('PUT', upload.url);
-              request.setRequestHeader('Content-Type', filePronto.type || 'application/octet-stream');
+              const extension = file.name.split('.').at(-1).toLowerCase();
+              const types = {jpg: 'image/jpeg', jpeg: 'image/jpeg', jfif: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif'};
+              request.setRequestHeader('Content-Type', types[extension] || file.type || 'application/octet-stream');
               request.timeout = 120000;
               request.onload = () => {
                 if (request.status >= 200 && request.status < 300) resolve();
                 else reject(new Error(`Armazenamento recusou o envio (HTTP ${request.status}).`));
               };
               request.onerror = request.ontimeout = () => reject(new Error('Falha na conexão com o armazenamento.'));
-              request.send(filePronto);
+              request.send(file);
             });
             data = await studioRequest(`${path}/confirmar`, studioJson('POST', {
-              arquivo: upload.arquivo, filename: filePronto.name
+              arquivo: upload.arquivo, filename: file.name
             }));
           } else {
             const formData = new FormData();
-            formData.append('fotos', filePronto, filePronto.name);
+            formData.append('fotos', file, file.name);
             data = await studioRequest(path, { method: 'POST', body: formData });
           }
           totalSucesso += data.inseridas?.length ?? 1;
@@ -2010,6 +1739,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 <strong style="font-size: 0.78rem; color: #2D1D14; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${escapeHtml(f.numero)}">${escapeHtml(f.numero)}</strong>
                 ${statusBadge}
               </div>
+              ${f.comentarios_count ? `<button type="button" class="studio-btn" onclick="abrirComentariosFoto(${Number(galConfigId)}, ${f.id}, false)">Comentários (${f.comentarios_count})</button>` : ''}
               <div style="display: flex; gap: 0.35rem; margin-top: auto; padding-top: 4px;">
                 <button type="button" onclick="definirCapaGaleria(${f.id})" style="flex: 1; background: ${isCapa ? '#E8DDD0' : '#FAF5EE'}; border: 1px solid #D8CAB9; color: #6B5546; font-size: 0.7rem; font-weight: 600; padding: 4px 6px; border-radius: 6px; cursor: pointer; transition: all 0.2s;" title="Definir como foto de capa">
                   ${isCapa ? '⭐ Capa' : 'Definir Capa'}
@@ -2117,18 +1847,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         showToast('Nenhuma foto selecionada para copiar ainda.', 'error');
         return;
       }
-      let texto = '';
-      let msg = '';
-      if (tipo === 'windows') {
-        texto = window.selecionadasCache.texto_windows || '';
-        msg = '✓ Linha de busca do Windows 10/11 copiada! Cole no Explorer (Ctrl+V).';
-      } else if (tipo === 'virgula') {
-        texto = window.selecionadasCache.texto_virgula || '';
-        msg = '✓ Lista com vírgulas copiada para a área de transferência!';
-      } else {
-        texto = window.selecionadasCache.texto_linhas || '';
-        msg = '✓ Lista linha por linha copiada para a área de transferência!';
-      }
+      const campo = {windows:'texto_windows', virgula:'texto_virgula', lightroom:'texto_lightroom', finder:'texto_finder', linhas:'texto_linhas'}[tipo];
+      const texto = window.selecionadasCache[campo];
+      const msg = 'Lista copiada.';
       if (!texto) {
         showToast('Lista vazia.', 'error');
         return;
@@ -2137,8 +1858,15 @@ document.addEventListener('DOMContentLoaded', async () => {
         showToast(msg);
       }).catch(() => {
         const ta = document.getElementById('txtBuscaWindows');
-        if (ta) { ta.select(); document.execCommand('copy'); showToast(msg); }
+        if (ta) { ta.value = texto; ta.select(); }
+        showToast('O texto está selecionado. Use Ctrl+C para copiar.');
       });
+    };
+
+    window.baixarNomesSelecionados = () => {
+      const nomes = window.selecionadasCache?.nomes_exatos;
+      if (!nomes?.length) return showToast('Nenhuma foto selecionada.', 'error');
+      window.salvarArquivoStudio(new Blob([nomes.join('\n')], {type:'text/plain;charset=utf-8'}), `selecao-${galConfigId}.txt`);
     };
 
     // ── WHATSAPP CONVITE PERSONALIZADO COM USUÁRIO E SENHA ──
@@ -2238,9 +1966,12 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            modo_selecao: document.querySelector('#tab-selecao [name=modo_selecao]').value,
+            minimo_pacote: Number(document.querySelector('#tab-selecao [name=minimo_pacote]').value),
             limite_pacote: limite,
             valor_foto_extra: valorExtra,
-            permitir_extras: permitirExtras
+            permitir_extras: permitirExtras,
+            confirmar_extras: Number(document.querySelector('#tab-selecao [name=confirmar_extras]').checked)
           })
         });
         const d = await res.json();
@@ -2679,6 +2410,61 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
       inputPrazoSelecao: 'prazo_selecao',
       inputHorarioPrazo: 'horario_prazo'
     };
+    const presetForm = document.getElementById('formPresetGaleria');
+    if (presetForm) {
+      const select = document.getElementById('presetGaleriaAtiva');
+      const buttons = [document.getElementById('btnAplicarPreset'), document.getElementById('btnExcluirPreset')];
+      async function loadPresets() {
+        buttons.forEach(button => { button.disabled = true; });
+        try {
+          const { presets } = await studioRequest('/api/galeria-presets');
+          select.replaceChildren(...(presets.length ? presets.map(p => new Option(p.nome, p.id)) : [new Option('Nenhum preset salvo', '')]));
+          buttons.forEach(button => { button.disabled = !presets.length; });
+        } catch (error) {
+          select.replaceChildren(new Option(error.message, ''));
+        }
+      }
+      presetForm.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (!galConfigId) return;
+        const button = event.submitter;
+        button.disabled = true;
+        try {
+          await studioRequest('/api/galeria-presets', studioJson('POST', {
+            galeria_id: Number(galConfigId), nome: presetForm.elements.nome.value
+          }));
+          presetForm.reset();
+          await loadPresets();
+          showToast('Preset salvo.');
+        } catch (error) {
+          showToast(error.message, 'error');
+        } finally {
+          button.disabled = false;
+        }
+      });
+      buttons[0].onclick = async () => {
+        if (!galConfigId || !select.value) return;
+        try {
+          await studioRequest(`/api/galeria/${galConfigId}`, studioJson('PUT', {preset_id: Number(select.value)}));
+          await window.carregarDadosGaleria();
+          showToast('Preset aplicado.');
+        } catch (error) {
+          showToast(error.message, 'error');
+        }
+      };
+      buttons[1].onclick = async () => {
+        if (!select.value || !window.confirm('Excluir este preset?')) return;
+        try {
+          await studioRequest(`/api/galeria-presets/${Number(select.value)}`, {method: 'DELETE'});
+          await loadPresets();
+          showToast('Preset excluído.');
+        } catch (error) {
+          showToast(error.message, 'error');
+        }
+      };
+      loadPresets();
+    }
+
     document.querySelectorAll('[data-gallery-save]').forEach(button => {
       button.addEventListener('click', async () => {
         if (!galConfigId || button.disabled) return;
@@ -3148,216 +2934,227 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
   // 9. MODAIS E LIGHTBOX INTERATIVOS
   // ============================================================================
 
-  // Lightbox de Fotos Interativo com Navegação e Seleção em Tela Cheia
-  window.lightboxFotosLista = [];
-  window.lightboxCurrentIndex = 0;
-  window.lightboxTecladoAtivo = false;
+  const formatoReais = centavos => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(centavos / 100);
+  const custoExtras = (galeria, quantidade) => Math.round((Number(galeria.valor_foto_extra || 0) + Number.EPSILON) * 100) * quantidade;
+
+  window.salvarArquivoStudio = (file, name) => {
+    const url = URL.createObjectURL(file);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 15000);
+  };
+
+  window.abrirComentariosFoto = async (galeriaId, fotoId, editavel, updateCount) => {
+    if (document.getElementById('studioPhotoComments')) return;
+    setSlideshow(false);
+    if (document.fullscreenElement?.id === 'appLightbox') await document.exitFullscreen().catch(() => {});
+    const dialog = document.createElement('dialog');
+    dialog.id = 'studioPhotoComments';
+    dialog.className = 'studio-proof-dialog';
+    dialog.setAttribute('aria-labelledby', 'studioPhotoCommentsTitle');
+    dialog.innerHTML = `
+      <header><h2 id="studioPhotoCommentsTitle">Comentários da foto</h2><button class="studio-btn" type="button">Fechar</button></header>
+      <div class="proof-comment-list"></div><p role="status"></p>
+      <form class="proof-form" hidden>
+        <label class="field-label">Sua observação
+          <textarea class="field-textarea" name="texto" rows="3" maxlength="1000" required></textarea>
+        </label>
+        <button type="submit" class="studio-btn" disabled>Enviar comentário</button>
+      </form>`;
+    const opener = document.activeElement;
+    const form = dialog.querySelector('form');
+    const submit = form.querySelector('button');
+    const notice = dialog.querySelector('[role=status]');
+    const list = dialog.querySelector('.proof-comment-list');
+    const path = `/api/galeria/${galeriaId}/fotos/${fotoId}/comentarios`;
+    const render = comments => {
+      const nodes = comments.map(comment => {
+        const item = document.createElement('article');
+        const author = document.createElement('strong');
+        author.textContent = comment.autor;
+        const text = document.createElement('p');
+        text.textContent = comment.texto;
+        const date = document.createElement('time');
+        date.dateTime = comment.criado_em;
+        date.textContent = new Date(comment.criado_em).toLocaleString('pt-BR', {timeZone: 'America/Cuiaba'});
+        item.append(author, date, text);
+        return item;
+      });
+      list.replaceChildren(...nodes);
+      notice.textContent = comments.length ? '' : 'Nenhum comentário nesta foto.';
+    };
+    dialog.querySelector('header button').onclick = () => dialog.close();
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      if (loaded) updateCount?.(comments.length);
+      if (opener?.isConnected) opener.focus();
+      else document.querySelector(`[data-comment="${fotoId}"]`)?.focus();
+    }, {once:true});
+    let comments = [];
+    let loaded = false;
+    document.body.append(dialog);
+    dialog.showModal();
+    if (editavel) form.hidden = false;
+    notice.textContent = 'Carregando comentários…';
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (!loaded || submit.disabled) return;
+      submit.disabled = true;
+      try {
+        const { comentario } = await studioRequest(path, studioJson('POST', {texto: form.elements.texto.value}));
+        comments.push(comentario);
+        form.reset();
+        render(comments);
+        if (!dialog.open) updateCount?.(comments.length);
+      } catch (error) {
+        notice.textContent = error.message;
+      } finally {
+        submit.disabled = false;
+      }
+    };
+    try {
+      ({ comentarios: comments } = await studioRequest(path));
+      loaded = true;
+      render(comments);
+      submit.disabled = false;
+    } catch (error) {
+      notice.textContent = error.message;
+    }
+  };
 
   let lightboxTrigger;
+  let lightboxZoom = 1;
+  let slideTimer = null;
+  let slides = [];
+  let slideIndex = 0;
+  let lightbox = null;
 
-  function fecharLightbox() {
-    document.getElementById('appLightbox').style.display = 'none';
-    document.body.classList.remove('lightbox-open');
-    const id = lightboxTrigger?.closest('.proofing-card')?.dataset.id;
-    const original = lightboxTrigger?.isConnected
-      ? lightboxTrigger
-      : document.querySelector(`.proofing-card[data-id="${id}"] .thumb-zoom-icon`);
-    (original || document.querySelector('.proofing-tabs-row .active'))?.focus({ preventScroll: true });
+  function setSlideshow(on) {
+    clearInterval(slideTimer);
+    slideTimer = null;
+    if (on && lightbox?.open) {
+      if (!document.fullscreenElement) lightbox.requestFullscreen?.()?.catch(() => {});
+      if (slides.length > 1) slideTimer = setInterval(() => window.navegarLightbox(1), 4000);
+    }
+    const button = lightbox?.querySelector('[data-lightbox-slide]');
+    if (button) button.textContent = slideTimer ? 'Pausar slideshow' : 'Iniciar slideshow';
   }
 
   window.abrirLightbox = function(imgSrc, titulo, fotoId, portfolio, position) {
     const byId = new Map((window.fotosGlobaisCliente || []).map(f => [String(f.id), f]));
-    const visiblePhotos = Array.from(document.querySelectorAll('.proofing-card'), card => byId.get(card.dataset.id)).filter(Boolean);
-    const fotos = portfolio || (visiblePhotos.length ? visiblePhotos : [{
-      id: null, arquivo: imgSrc, numero: titulo || 'Foto', status: 'nao_selecionada'
-    }]);
-
+    const visible = Array.from(document.querySelectorAll('.proofing-card'), card => byId.get(card.dataset.id)).filter(Boolean);
+    slides = portfolio || (visible.length ? visible : [{id: null, arquivo: imgSrc, numero: titulo}]);
+    slideIndex = position ?? Math.max(0, slides.findIndex(f => f.id == fotoId));
+    lightboxZoom = 1;
     lightboxTrigger = document.activeElement;
-    window.lightboxFotosLista = fotos;
-    window.lightboxCurrentIndex = position ?? Math.max(0, fotos.findIndex(f => f.id == fotoId));
-    window.renderizarConteudoLightbox();
+    renderLightbox();
   };
 
-  window.renderizarConteudoLightbox = function() {
-    let lb = document.getElementById('appLightbox');
-    if (!lb) {
-      lb = document.createElement('div');
-      lb.id = 'appLightbox';
-      lb.className = 'lightbox-backdrop';
-      lb.setAttribute('role', 'dialog');
-      lb.setAttribute('aria-modal', 'true');
-      lb.setAttribute('aria-labelledby', 'lightboxPhotoTitle');
-      document.body.appendChild(lb);
-    }
-
-    if (!window.lightboxTecladoAtivo) {
-      window.lightboxTecladoAtivo = true;
-
-      // Navegação por teclado: Setas ← e →, Esc para fechar, P para Pacote, E para Extra
-      window.addEventListener('keydown', (e) => {
-        const lbEl = document.getElementById('appLightbox');
-        if (!lbEl || lbEl.style.display !== 'flex') return;
-
-        if (e.key === 'ArrowLeft') {
+  function renderLightbox() {
+    if (!lightbox) {
+      lightbox = document.createElement('dialog');
+      lightbox.id = 'appLightbox';
+      lightbox.className = 'lightbox-backdrop studio-lightbox-dialog';
+      lightbox.setAttribute('aria-labelledby', 'lightboxPhotoTitle');
+      lightbox.setAttribute('aria-modal', 'true');
+      document.body.append(lightbox);
+      lightbox.addEventListener('close', () => {
+        setSlideshow(false);
+        if (document.fullscreenElement === lightbox) document.exitFullscreen().catch(() => {});
+        document.body.classList.remove('lightbox-open');
+        if (lightboxTrigger?.isConnected) lightboxTrigger.focus({ preventScroll: true });
+        else document.querySelector('.proofing-tabs-row .active')?.focus();
+      });
+      lightbox.addEventListener('keydown', e => {
+        if (['ArrowLeft', 'ArrowRight'].includes(e.key)) {
           e.preventDefault();
-          window.navegarLightbox(-1);
-        } else if (e.key === 'ArrowRight') {
-          e.preventDefault();
-          window.navegarLightbox(1);
-        } else if (e.key === 'Escape') {
-          e.preventDefault();
-          fecharLightbox();
-        } else if (e.key === 'Tab') {
-          const buttons = lbEl.querySelectorAll('button:not(:disabled)');
-          const first = buttons[0];
-          const last = buttons[buttons.length - 1];
-          if ((e.shiftKey && document.activeElement === first) || (!e.shiftKey && document.activeElement === last)) {
-            e.preventDefault();
-            (e.shiftKey ? last : first).focus();
-          }
-        } else if (e.key === 'p' || e.key === 'P' || e.key === '1') {
-          const fotos = window.lightboxFotosLista || [];
-          const cur = fotos[window.lightboxCurrentIndex];
-          if (cur && cur.id != null) {
-            e.preventDefault();
-            const novoSt = cur.status === 'pacote' ? 'nao_selecionada' : 'pacote';
-            window.selecionarFotoNoLightbox(cur.id, novoSt);
-          }
-        } else if (e.key === 'e' || e.key === 'E' || e.key === '2') {
-          const fotos = window.lightboxFotosLista || [];
-          const cur = fotos[window.lightboxCurrentIndex];
-          if (cur && cur.id != null) {
-            e.preventDefault();
-            const novoSt = cur.status === 'extra' ? 'nao_selecionada' : 'extra';
-            window.selecionarFotoNoLightbox(cur.id, novoSt);
-          }
+          window.navegarLightbox(e.key === 'ArrowLeft' ? -1 : 1);
         }
       });
-
-      // Suporte a gestos touch swipe (deslizar dedo para mudar de foto no celular)
-      let touchStartX = 0;
-      let touchStartY = 0;
-      lb.addEventListener('touchstart', (e) => {
-        if (e.touches && e.touches.length > 0) {
-          touchStartX = e.touches[0].clientX;
-          touchStartY = e.touches[0].clientY;
-        }
-      }, { passive: true });
-
-      lb.addEventListener('touchend', (e) => {
-        if (e.changedTouches && e.changedTouches.length > 0) {
-          const diffX = e.changedTouches[0].clientX - touchStartX;
-          const diffY = e.changedTouches[0].clientY - touchStartY;
-          if (Math.abs(diffX) > 45 && Math.abs(diffX) > Math.abs(diffY)) {
-            if (diffX < 0) {
-              window.navegarLightbox(1); // Deslizou para esquerda -> próxima foto
-            } else {
-              window.navegarLightbox(-1); // Deslizou para direita -> foto anterior
-            }
-          }
-        }
-      }, { passive: true });
+      let touch;
+      lightbox.addEventListener('touchstart', e => {
+        touch = e.target.closest('.lightbox-image-stage') ? e.touches[0] : null;
+      }, {passive: true});
+      lightbox.addEventListener('touchend', e => {
+        if (!touch || lightboxZoom > 1) return;
+        const dx = e.changedTouches[0].clientX - touch.clientX;
+        const dy = e.changedTouches[0].clientY - touch.clientY;
+        if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy)) window.navegarLightbox(dx < 0 ? 1 : -1);
+      }, {passive: true});
     }
-
-    const fotos = window.lightboxFotosLista || [];
-    const idx = window.lightboxCurrentIndex;
-    const foto = fotos[idx] || { arquivo: '', numero: 'Foto', status: 'nao_selecionada', id: null };
-
-    const previousButton = Array.from(lb.querySelectorAll('button')).indexOf(document.activeElement);
-    const total = fotos.length;
+    const foto = slides[slideIndex];
+    if (!foto) return;
+    const focus = document.activeElement?.dataset.lightboxAction;
     const canSelect = foto.id != null && typeof window.mudarStatusFoto === 'function' && !window.galeriaBloqueadaCliente;
-    const isPacote = foto.status === 'pacote';
-    const isExtra = foto.status === 'extra';
-    const tagStatus = isPacote ? '✓ Inclusa no Pacote' : isExtra ? '★ Foto Extra' : '○ Não Selecionada';
-    const tagClass = isPacote ? 'lb-status-pacote' : isExtra ? 'lb-status-extra' : 'lb-status-none';
-
-    lb.innerHTML = `
-      <div class="lightbox-container" onclick="event.stopPropagation()">
-        <!-- Botão Fechar -->
-        <button type="button" class="lightbox-close-btn" aria-label="Fechar foto" title="Fechar (Esc)">✕</button>
-
-        <!-- Barra Superior: Contador e Status da Foto Atual -->
+    const selected = foto.status && foto.status !== 'nao_selecionada';
+    const status = foto.status === 'extra' ? 'Extra' : selected ? 'Selecionada' : 'Não selecionada';
+    lightbox.innerHTML = `
+      <div class="lightbox-container">
         <div class="lightbox-top-bar">
           <div class="lightbox-meta-info">
-            <span class="lightbox-counter">${total > 1 ? `Foto ${idx + 1} de ${total}` : ''}</span>
+            <span class="lightbox-counter">${slides.length > 1 ? `${slideIndex + 1} / ${slides.length}` : ''}</span>
             <span class="lightbox-photo-title" id="lightboxPhotoTitle"></span>
           </div>
-          ${foto.id != null ? `<span class="lightbox-status-pill ${tagClass}">${tagStatus}</span>` : ''}
+          ${foto.id != null ? `<span class="lightbox-status-pill">${status}</span>` : ''}
+          <button type="button" class="btn-lb-action" data-lightbox-action="close" aria-label="Fechar visualizador">Fechar</button>
         </div>
-
-        <!-- Área Central da Imagem com Setas de Navegação -->
         <div class="lightbox-image-stage">
-          ${total > 1 ? `
-            <button type="button" class="lightbox-nav-btn prev-btn" onclick="window.navegarLightbox(-1)" title="Foto anterior (Seta esquerda / Deslizar)">❮</button>
-          ` : ''}
-
-          <div class="lightbox-img-wrapper">
-            <img id="lightboxMainImg" alt="">
-            <div class="watermark-overlay-large" title="Casa da Foto Studio - Marca d'água"></div>
-          </div>
-
-          ${total > 1 ? `
-            <button type="button" class="lightbox-nav-btn next-btn" onclick="window.navegarLightbox(1)" title="Próxima foto (Seta direita / Deslizar)">❯</button>
-          ` : ''}
+          ${slides.length > 1 ? '<button type="button" class="lightbox-nav-btn prev-btn" data-lightbox-action="previous" aria-label="Foto anterior">‹</button>' : ''}
+          <div class="lightbox-img-wrapper"><img id="lightboxMainImg" alt=""><div class="watermark-overlay-large" aria-hidden="true"></div></div>
+          ${slides.length > 1 ? '<button type="button" class="lightbox-nav-btn next-btn" data-lightbox-action="next" aria-label="Próxima foto">›</button>' : ''}
         </div>
-
-        <!-- Barra Inferior de Ação: SELEÇÃO RÁPIDA DENTRO DA FOTO ABERTA -->
-        ${canSelect ? `
-          <div class="lightbox-bottom-actions">
-            <div class="lightbox-buttons-group">
-              <button type="button" 
-                class="btn-lb-action ${isPacote ? 'is-active-pacote' : ''}" aria-pressed="${isPacote}"
-                onclick="window.selecionarFotoNoLightbox('${foto.id}', '${isPacote ? 'nao_selecionada' : 'pacote'}')"
-                title="${isPacote ? 'Remover do pacote' : 'Incluir foto no pacote'}">
-                <span class="btn-icon">${isPacote ? '✓' : '+'}</span>
-                <span>${isPacote ? '✓ No Pacote' : '+ Pacote'}</span>
-              </button>
-
-              <button type="button" 
-                class="btn-lb-action ${isExtra ? 'is-active-extra' : ''}" aria-pressed="${isExtra}"
-                onclick="window.selecionarFotoNoLightbox('${foto.id}', '${isExtra ? 'nao_selecionada' : 'extra'}')"
-                title="${isExtra ? 'Remover dos extras' : 'Escolher como foto extra'}">
-                <span class="btn-icon">${isExtra ? '★' : '+'}</span>
-                <span>${isExtra ? '★ Foto Extra' : '+ Extra'}</span>
-              </button>
-            </div>
-
-            <div class="lightbox-keyboard-hint">
-              <span>Use as setas <strong>←</strong> e <strong>→</strong> (ou deslize no celular) para mudar de foto. Clique nos botões para selecionar.</span>
-            </div>
-          </div>
-        ` : ''}
-      </div>
-    `;
-
-    const title = foto.numero || foto.titulo || 'Foto';
-    lb.querySelector('#lightboxPhotoTitle').textContent = title;
-    const img = lb.querySelector('#lightboxMainImg');
+        <div class="lightbox-bottom-actions lightbox-buttons-group">
+          <button type="button" class="btn-lb-action" data-lightbox-action="zoom" aria-pressed="${lightboxZoom > 1}">${lightboxZoom > 1 ? 'Reduzir' : 'Ampliar'}</button>
+          ${slides.length > 1 ? `<button type="button" class="btn-lb-action" data-lightbox-action="slide" data-lightbox-slide>${slideTimer ? 'Pausar slideshow' : 'Iniciar slideshow'}</button>` : ''}
+          ${canSelect ? `<button type="button" class="btn-lb-action" data-lightbox-action="select" aria-pressed="${Boolean(selected)}">${selected ? 'Desmarcar' : 'Selecionar'}</button>` : ''}
+          ${foto.id != null && (foto.comentarios_count || window.galeriaDataCliente?.permitir_comentarios) ?
+            '<button type="button" class="btn-lb-action" data-lightbox-action="comments">Comentários</button>' : ''}
+        </div>
+      </div>`;
+    const title = foto.nome_arquivo || foto.numero || foto.titulo || 'Foto';
+    lightbox.querySelector('#lightboxPhotoTitle').textContent = title;
+    lightbox.classList.toggle('studio-lightbox-zoomed', lightboxZoom > 1);
+    const img = lightbox.querySelector('img');
+    img.src = foto.arquivo;
     img.alt = title;
     img.addEventListener('error', () => { img.src = '/assets/logo/logo.png'; }, { once: true });
-    img.src = foto.arquivo;
-    lb.querySelector('.lightbox-close-btn').onclick = fecharLightbox;
-    lb.onclick = e => { if (e.target === lb) fecharLightbox(); };
-    lb.style.display = 'flex';
-    document.body.classList.add('lightbox-open');
-    (lb.querySelectorAll('button')[previousButton] || lb.querySelector('.lightbox-close-btn')).focus({ preventScroll: true });
-  };
+    const actions = {
+      close: () => lightbox.close(),
+      previous: () => window.navegarLightbox(-1),
+      next: () => window.navegarLightbox(1),
+      zoom: () => { setSlideshow(false); lightboxZoom = lightboxZoom === 1 ? 2 : 1; renderLightbox(); },
+      slide: () => setSlideshow(!slideTimer),
+      select: async () => {
+        setSlideshow(false);
+        if (await window.mudarStatusFoto(foto.id, !selected) && lightbox.open) renderLightbox();
+      },
+      comments: () => window.abrirComentariosFoto(activeProofId, foto.id,
+        Boolean(canSelect && window.galeriaDataCliente?.permitir_comentarios),
+        count => {
+          foto.comentarios_count = count;
+          window.atualizarFiltroComentarios?.();
+          if (lightbox.open) renderLightbox();
+        })
+    };
+    lightbox.querySelectorAll('[data-lightbox-action]').forEach(button => {
+      button.onclick = actions[button.dataset.lightboxAction];
+    });
+    if (!lightbox.open) {
+      lightbox.showModal();
+      document.body.classList.add('lightbox-open');
+    }
+    (lightbox.querySelector(`[data-lightbox-action="${focus}"]`) || lightbox.querySelector('[data-lightbox-action="close"]')).focus({ preventScroll: true });
+  }
 
-  window.navegarLightbox = function(direcao) {
-    const fotos = window.lightboxFotosLista || [];
-    if (!fotos || fotos.length <= 1) return;
-    let novoIdx = window.lightboxCurrentIndex + direcao;
-    if (novoIdx < 0) novoIdx = fotos.length - 1;
-    if (novoIdx >= fotos.length) novoIdx = 0;
-    window.lightboxCurrentIndex = novoIdx;
-    window.renderizarConteudoLightbox();
-  };
-
-  window.selecionarFotoNoLightbox = async function(fotoId, novoStatus) {
-    const lb = document.getElementById('appLightbox');
-    if (typeof window.mudarStatusFoto !== 'function') return;
-    const saved = await window.mudarStatusFoto(fotoId, novoStatus);
-    if (saved && lb.style.display === 'flex') window.renderizarConteudoLightbox();
+  window.navegarLightbox = direction => {
+    if (slides.length < 2) return;
+    slideIndex = (slideIndex + direction + slides.length) % slides.length;
+    lightboxZoom = 1;
+    renderLightbox();
   };
 
   // Modal para "+ Novo projeto"
@@ -3406,6 +3203,8 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
               <select class="field-select" id="novoProjClienteId">
                 <option value="">Carregando clientes…</option>
               </select>
+              <label class="field-label" for="novoProjPreset">Preset de galeria</label>
+              <select class="field-select" id="novoProjPreset"><option value="">Configuração padrão</option></select>
               <p id="novoProjClienteStatus" role="status"></p>
               <label class="field-label" for="novoProjCliente">Nome do cliente</label>
               <input type="text" id="novoProjCliente" placeholder="Ex: Juliana & Marcos" required style="width:100%; padding: 0.65rem 0.9rem; border-radius: 8px; border: 1px solid #D8CAB9; font-size: 0.88rem;">
@@ -3469,6 +3268,10 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
       </div>
     `;
     modal.style.display = 'flex';
+    const preset = document.getElementById('novoProjPreset');
+    studioRequest('/api/galeria-presets').then(({presets}) => {
+      preset.append(...presets.map(item => new Option(item.nome, item.id)));
+    }).catch(() => {});
     const select = document.getElementById('novoProjClienteId');
     const name = document.getElementById('novoProjCliente');
     const status = document.getElementById('novoProjClienteStatus');
@@ -3528,6 +3331,7 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
         body: JSON.stringify({
           nome_cliente: nome,
           cliente_id: clienteId,
+          preset_id: Number(document.getElementById('novoProjPreset')?.value) || null,
           tipo_ensaio: tipo,
           categoria_tag: categoriaTag,
           status: 'novos',
@@ -3796,142 +3600,78 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
     document.body.appendChild(modal);
   };
 
-  // 4. Modal de Confirmação de Envio da Seleção pelo Cliente
   window.iniciarModalEnviarSelecao = function() {
-    if (window.galeriaBloqueadaCliente || !activeProofId) return;
-    if (salvandoSelecaoCliente) {
-      showToast('Aguarde a atualização da foto antes de enviar a seleção.', 'warning');
-      return;
-    }
-    const galId = activeProofId;
-    
-    // Busca fotos do estado global ou diretamente dos cards renderizados no DOM
-    let fotos = window.fotosGlobaisCliente || [];
-    if (!fotos || fotos.length === 0) {
-      const cards = document.querySelectorAll('.proofing-card');
-      fotos = Array.from(cards).map(c => ({
-        id: c.getAttribute('data-id'),
-        status: c.getAttribute('data-status') || 'nao_selecionada',
-        numero: c.getAttribute('data-numero') || ''
-      }));
-    }
-
+    if (window.galeriaBloqueadaCliente || !activeProofId || salvandoSelecaoCliente || document.getElementById('studioReview')) return;
+    const galeria = window.galeriaDataCliente;
+    if (!galeria) return;
+    const fotos = window.fotosGlobaisCliente || [];
     const pacotes = fotos.filter(f => f.status === 'pacote');
     const extras = fotos.filter(f => f.status === 'extra');
-    const totalSelecionadas = pacotes.length + extras.length;
-
-    if (totalSelecionadas === 0) {
-      showToast('Selecione pelo menos uma foto para o pacote ou como extra antes de enviar.', 'error');
+    const total = pacotes.length + extras.length;
+    if (!total || (galeria.modo_selecao === 'pacote' && pacotes.length < galeria.minimo_pacote)) {
+      showToast(galeria.minimo_pacote ? `Escolha pelo menos ${galeria.minimo_pacote} fotos do pacote.` : 'Escolha pelo menos uma foto.', 'error');
       return;
     }
-
-    const valorExtraUnit = (window.galeriaDataCliente && window.galeriaDataCliente.valor_foto_extra != null) ? parseFloat(window.galeriaDataCliente.valor_foto_extra) : 25.0;
-    const valorExtrasTotal = extras.length * valorExtraUnit;
-
-    const oldModal = document.getElementById('alboomConfirmSendModal');
-    if (oldModal) oldModal.remove();
-
-    const modal = document.createElement('div');
-    modal.id = 'alboomConfirmSendModal';
-    modal.className = 'alboom-modal-overlay';
-    modal.innerHTML = `
-      <div class="alboom-modal-card">
-        <div class="alboom-modal-header">
-          <h3>✈ Confirmar Envio da Seleção</h3>
-          <button class="alboom-modal-close-btn" onclick="document.getElementById('alboomConfirmSendModal').remove()">&times;</button>
-        </div>
-        <div class="alboom-modal-body">
-          <p style="font-size: 0.9rem; color: #5C4638; margin-bottom: 1.25rem;">
-            Você está prestes a enviar suas fotos escolhidas para o fotógrafo iniciar o trabalho de edição e tratamento.
-          </p>
-
-          <div style="background: #FAF5EE; border-radius: 12px; padding: 1.25rem; margin-bottom: 1.25rem;">
-            <div style="display: flex; justify-content: space-between; margin-bottom: 0.5rem; font-size: 0.9rem;">
-              <span>Fotos no pacote:</span>
-              <strong>${pacotes.length} fotos</strong>
-            </div>
-            <div style="display: flex; justify-content: space-between; margin-bottom: 0.5rem; font-size: 0.9rem;">
-              <span>Fotos extras selecionadas:</span>
-              <strong style="color: #8C5F35;">${extras.length} fotos (+ R$ ${valorExtrasTotal.toFixed(2).replace('.', ',')})</strong>
-            </div>
-            <div style="display: flex; justify-content: space-between; border-top: 1px solid #D8CAB9; padding-top: 0.75rem; font-size: 1.05rem;">
-              <strong>Total de fotos selecionadas:</strong>
-              <strong style="color: #2D1D14;">${totalSelecionadas} fotos</strong>
-            </div>
-          </div>
-
-          <div style="margin-bottom: 1.25rem;">
-            <label style="display: block; font-size: 0.82rem; font-weight: 600; color: #4A3A2F; margin-bottom: 0.4rem;">Mensagem ou observações para o fotógrafo (opcional):</label>
-            <textarea id="obsClienteEnvio" style="width: 100%; height: 80px; border-radius: 8px; border: 1px solid #D8CAB9; padding: 0.75rem; font-size: 0.85rem; font-family: inherit; resize: none; box-sizing: border-box;" placeholder="Ex: Adorei a foto 04! Por favor, clarear um pouco o fundo na foto 12..."></textarea>
-          </div>
-
-          <div style="display: flex; gap: 0.75rem; justify-content: flex-end;">
-            <button type="button" onclick="document.getElementById('alboomConfirmSendModal').remove()" style="background:#EFE6DC; border:none; border-radius:8px; padding:0.75rem 1.25rem; font-size:0.88rem; font-weight:600; cursor:pointer;">Continuar Escolhendo</button>
-            <button type="button" id="btnConfirmarEnvioFinal" style="background:#2D1D14; color:#FFF; border:none; border-radius:8px; padding:0.75rem 1.5rem; font-size:0.88rem; font-weight:700; cursor:pointer;">✓ Confirmar e Enviar Escolha</button>
-          </div>
-        </div>
-      </div>
-    `;
-    document.body.appendChild(modal);
-
-    document.getElementById('btnConfirmarEnvioFinal').onclick = async function() {
-      const btn = this;
-      btn.disabled = true;
-      btn.textContent = 'Enviando seleção...';
-      const obs = document.getElementById('obsClienteEnvio').value;
-      const pacoteIds = pacotes.map(f => f.id);
-      const extraIds = extras.map(f => f.id);
-
+    const centavos = custoExtras(galeria, extras.length);
+    const confirmar = extras.length && galeria.confirmar_extras;
+    const dialog = document.createElement('dialog');
+    dialog.id = 'studioReview';
+    dialog.className = 'studio-proof-dialog';
+    dialog.setAttribute('aria-labelledby', 'studioReviewTitle');
+    dialog.innerHTML = `
+      <header><h2 id="studioReviewTitle">Revise sua seleção</h2></header>
+      <form class="proof-form">
+        <dl class="proof-review-totals">
+          <div><dt>Fotos incluídas</dt><dd>${pacotes.length}</dd></div>
+          <div><dt>Total selecionado</dt><dd>${total}</dd></div>
+          <div><dt>Extras</dt><dd>${extras.length} · ${formatoReais(centavos)}</dd></div>
+        </dl>
+        <details open><summary>Fotos escolhidas</summary><ul class="proof-review-photos"></ul></details>
+        <label class="field-label">Mensagem ao estúdio (opcional)
+          <textarea name="observacoes" class="field-textarea" rows="3" maxlength="500"></textarea>
+        </label>
+        ${confirmar ? `<label><input name="confirmar" type="checkbox" required> Aprovo o pedido de ${extras.length} foto(s) extra(s) por ${formatoReais(centavos)}.</label>` : ''}
+        <p>Depois do envio, o estúdio pode reabrir a seleção para ajustes.</p>
+        <p role="status" class="proof-form-status"></p>
+        <div class="proof-actions"><button type="button" class="studio-btn" data-review-close>Continuar escolhendo</button>
+          <button type="submit" class="studio-btn">Enviar seleção</button></div>
+      </form>`;
+    const form = dialog.querySelector('form');
+    const opener = document.activeElement;
+    dialog.querySelector('ul').append(...[...pacotes, ...extras].map(foto => {
+      const item = document.createElement('li');
+      const image = document.createElement('img');
+      image.src = foto.arquivo;
+      image.loading = 'lazy';
+      image.alt = '';
+      const name = document.createElement('span');
+      name.textContent = `${foto.numero}${foto.status === 'extra' ? ' · Extra' : ''}`;
+      item.append(image, name);
+      return item;
+    }));
+    dialog.querySelector('[data-review-close]').onclick = () => dialog.close();
+    dialog.addEventListener('close', () => { dialog.remove(); opener?.focus(); }, {once:true});
+    document.body.append(dialog);
+    dialog.showModal();
+    form.onsubmit = async event => {
+      event.preventDefault();
+      const button = form.querySelector('[type=submit]');
+      if (button.disabled) return;
+      button.disabled = true;
       try {
-        const res = await fetch(`/api/galeria/${galId}/enviar-selecao`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ 
-            observacoes: obs,
-            pacote_ids: pacoteIds,
-            extra_ids: extraIds
-          })
-        });
-        const d = await res.json();
-        if (d.success) {
-          document.getElementById('alboomConfirmSendModal').remove();
-          showToast('🎉 Parabéns! Sua seleção foi enviada com sucesso ao fotógrafo!');
-          const btnSendMain = document.getElementById('btnEnviarSelecao');
-          if (btnSendMain) {
-            btnSendMain.innerHTML = '<span>✓ Seleção Enviada com Sucesso!</span>';
-            btnSendMain.style.background = '#2E7D32';
-          }
-          setTimeout(() => window.location.reload(), 1500);
-        } else {
-          showToast(d.error || d.mensagem || 'Erro ao enviar seleção.', 'error');
-          btn.disabled = false;
-          btn.textContent = '✓ Confirmar e Enviar Escolha';
-        }
-      } catch (err) {
-        showToast('Erro de conexão ao enviar seleção.', 'error');
-        btn.disabled = false;
-        btn.textContent = '✓ Confirmar e Enviar Escolha';
+        await studioRequest(`/api/galeria/${activeProofId}/enviar-selecao`, studioJson('POST', {
+          pacote_ids: pacotes.map(f => f.id), extra_ids: extras.map(f => f.id),
+          observacoes: form.elements.observacoes.value,
+          confirmar_extras: Boolean(form.elements.confirmar?.checked), total_extras_centavos: centavos
+        }));
+        window.location.reload();
+      } catch (error) {
+        form.querySelector('[role=status]').textContent = error.message;
+        button.disabled = false;
       }
     };
   };
 
-  // 5. Proteção Anti-Cópia Ativa (desativa clique direito e arrastar imagens)
-  window.ativarProtecaoAntiCopia = function() {
-    document.addEventListener('contextmenu', (e) => {
-      if (e.target.tagName === 'IMG' || e.target.closest('.proofing-cards-grid') || e.target.closest('.card-foto-item')) {
-        e.preventDefault();
-        showToast('🛡️ Imagens protegidas por direitos autorais da Casa da Foto Studio.');
-      }
-    });
-
-    document.addEventListener('dragstart', (e) => {
-      if (e.target.tagName === 'IMG') {
-        e.preventDefault();
-      }
-    });
-  };
-
-  // Ativa automaticamente em escolha-fotos.html
   // 6. GESTÃO DE STATUS DA GALERIA E LIBERAÇÃO/BLOQUEIO DE AJUSTES
   window.alternarBloqueioGaleria = async function(galId, bloquear) {
     try {

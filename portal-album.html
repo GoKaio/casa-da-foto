@@ -222,15 +222,20 @@
 
     function updateProgressDisplay() {
       const selectedCount = photosList.filter(p => Boolean(p.is_selected)).length;
-      const percent = maxIncluded ? Math.min(100, Math.round((selectedCount / maxIncluded) * 100)) : 0;
+      const livre = albumData?.modo_selecao === 'livre';
+      const percent = Math.min(100, Math.round((selectedCount / (livre ? photosList.length || 1 : maxIncluded || 1)) * 100));
 
       const counterText = document.getElementById('progressCounterText');
       const fillBar = document.getElementById('progressBarFill');
 
       fillBar.style.width = `${percent}%`;
-      document.getElementById('btnFinalizar').disabled = !selectedCount || pendingPhotos.size > 0 || finalizing;
+      document.getElementById('btnFinalizar').disabled = !selectedCount || pendingPhotos.size > 0 || finalizing ||
+        (!livre && selectedCount < (albumData?.minimo_pacote || 0)) || albumData?.status === 'concluido';
 
-      if (selectedCount > maxIncluded) {
+      if (livre) {
+        counterText.textContent = `${selectedCount} fotos escolhidas · Seleção livre`;
+        fillBar.classList.remove('over-limit');
+      } else if (selectedCount > maxIncluded) {
         const extras = selectedCount - maxIncluded;
         counterText.innerHTML = `<strong>${selectedCount}</strong> de <strong>${maxIncluded}</strong> inclusas no pacote (<span class="text-danger text-bold">+${extras} fotos extras</span>)`;
         fillBar.classList.add('over-limit');
@@ -338,8 +343,11 @@
       if (!selectedCount || pendingPhotos.size || finalizing) return;
 
       let confirmMsg = `Deseja concluir a seleção de ${selectedCount} foto(s) para este ensaio?`;
-      if (selectedCount > maxIncluded) {
-        confirmMsg += `\n\nAtenção: Você selecionou ${selectedCount - maxIncluded} foto(s) além do pacote contratado. O estúdio entrará em contato para confirmação.`;
+      const extras = albumData?.modo_selecao === 'livre' ? 0 : Math.max(selectedCount - maxIncluded, 0);
+      const valor = Math.round((Number(albumData?.valor_foto_extra || 0) + Number.EPSILON) * 100) * extras;
+      if (extras) {
+        const total = (valor / 100).toLocaleString('pt-BR', { style:'currency', currency:'BRL' });
+        confirmMsg += `\n\nConfirme o pedido de ${extras} foto(s) extra(s) por ${total}.`;
       }
 
       if (!confirm(confirmMsg)) return;
@@ -353,7 +361,9 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             selected_ids: photosList.filter(p => Boolean(p.is_selected)).map(p => p.id),
-            finalize: true
+            finalize: true,
+            confirmar_extras: extras > 0,
+            total_extras_centavos: valor
           })
         });
 
@@ -363,9 +373,9 @@
         } else {
           throw new Error(result.error || 'Falha ao finalizar seleção.');
         }
-      } catch {
+      } catch (error) {
         finalizing = false;
-        showSelectionFeedback('Não foi possível concluir a seleção. Tente novamente.', true);
+        showSelectionFeedback(error.message, true);
         updateProgressDisplay();
       }
     }

@@ -1,6 +1,9 @@
 import base64
 from contextlib import closing
+from io import BytesIO
 from unittest.mock import patch
+
+from PIL import Image
 
 from test_suite import ADMIN, PNG, studio
 
@@ -50,7 +53,9 @@ def test_novas_funcionalidades():
 
         boundary = 'teste-multipart-studio'
         partes = []
-        for nome, dados in (('ensaio-01.png', PNG), ('ensaio-02.png', PNG), ('arquivo.txt', b'invalido')):
+        jpeg = BytesIO()
+        Image.new('RGB', (24, 16), '#734e36').save(jpeg, 'JPEG')
+        for nome, dados in (('ensaio-01.png', PNG), ('ensaio-02.jfif', jpeg.getvalue()), ('arquivo.txt', b'invalido')):
             partes.append(
                 f'--{boundary}\r\nContent-Disposition: form-data; name="fotos"; filename="{nome}"\r\n\r\n'.encode()
                 + dados + b'\r\n'
@@ -60,9 +65,14 @@ def test_novas_funcionalidades():
                                content_type=f'multipart/form-data; boundary={boundary}')
         assert upload['count'] == 2 and upload['total_erros'] == 1
         um, dois = upload['inseridas']
-        assert guest.request(um['arquivo']) == PNG
+        assert dois['nome_arquivo'] == 'ensaio-02.jfif'
+        assert guest.request(um['arquivo'], status=404)['ok'] is False
         assert visitor.request(um['arquivo'], status=404)['ok'] is False
-        assert owner.request(route(a) + '/fotos')['totais']['total'] == 2
+        prova = owner.request(route(a) + '/fotos')
+        assert prova['totais']['total'] == 2
+        preview = prova['fotos'][0]['arquivo']
+        assert guest.request(preview).startswith(b'\xff\xd8\xff')
+        visitor.request(preview, status=401)
         assert owner.request(route(b) + '/fotos')['fotos'] == []
 
         status_um = route(a) + f"/fotos/{um['id']}/status"
@@ -73,7 +83,9 @@ def test_novas_funcionalidades():
         assert owner.request(route(a) + '/fotos')['fotos'][0]['favoritada']
         owner.request(route(a) + '/enviar-selecao', 'POST',
                       {'pacote_ids': [um['id'], dois['id']]}, status=409)
-        assert owner.request(route(a) + '/enviar-selecao', 'POST', {})['selecao_bloqueada']
+        owner.request(route(a) + '/enviar-selecao', 'POST', {}, status=409)
+        assert owner.request(route(a) + '/enviar-selecao', 'POST',
+                             {'confirmar_extras': True, 'total_extras_centavos': 2500})['selecao_bloqueada']
         owner.request(status_um, 'PUT', {'favoritada': False}, status=403)
         assert not owner.request(route(b))['selecao_bloqueada']
         assert admin.request(route(a) + '/selecionadas')['texto_windows'] == '"ensaio-01" OR "ensaio-02"'
@@ -87,19 +99,27 @@ def test_novas_funcionalidades():
 
         link = 'https://drive.google.com/drive/folders/teste'
         admin.request(route(a) + '/link-drive', 'PUT', {'link_drive': link})
+        owner.request(f'/api/entrega/{a}/zip', status=403)
         assert owner.request(f'/api/entrega/{a}')['link_drive'] == ''
         admin.request(route(a), 'PUT', {'permitir_download': 1, 'status_galeria': 'Pronta para entrega'})
         entrega = owner.request(f'/api/entrega/{a}')
         assert entrega['link_drive'] == link and entrega['download_disponivel']
         download = entrega['fotos'][0]['download_url']
         assert owner.request(download) == PNG and 'attachment' in owner.headers['Content-Disposition']
+        lote = owner.request(f'/api/entrega/{a}/zip')['arquivos']
+        assert [foto['nome'] for foto in lote] == ['ensaio-01.png', 'ensaio-02.jfif']
+        assert owner.request(lote[0]['url']) == PNG
+        assert owner.request(lote[1]['url']) == jpeg.getvalue()
         from db import get_connection
 
         with closing(get_connection()) as conn:
             conn.execute('UPDATE galerias SET download_liberado_em=? WHERE id=?', ('2000-01-01T00:00:00-04:00', a))
             conn.commit()
         assert not owner.request(f'/api/entrega/{a}')['download_disponivel']
+        view = owner.request(route(a))
+        assert view['entrega_liberada'] and not view['download_disponivel']
         owner.request(download, status=403)
+        owner.request(f'/api/entrega/{a}/zip', status=403)
         owner.request(f'/api/entrega/{c}', status=404)
         admin.request(f'/api/entrega/{c + 10}', status=404)
 
@@ -149,6 +169,68 @@ def test_upload_assinado():
             assert admin.request(f'/api/galeria/{gid}/fotos')['totais']['total'] == 1
 
 
+def test_prova_profissional():
+    with studio() as client:
+        admin, owner, outsider = client(), client(), client()
+        admin.request('/api/auth/login-admin', 'POST', ADMIN)
+        conta = {'nome': 'Pessoa', 'email': 'pessoa@example.test', 'senha': 'cliente-teste-2026'}
+        uid = admin.request('/api/clientes', 'POST', conta, status=201)['id']
+        def galeria(nome, **fields):
+            gid = admin.request('/api/galerias', 'POST', {'nome': nome, **fields}, status=201)['id']
+            return f'/api/galeria/{gid}', gid
+
+        path, gid = galeria('Por pacote', cliente_id=uid)
+        admin.request(path, 'PUT', {'minimo_pacote': 4, 'limite_pacote': 2}, status=400)
+        admin.request(path, 'PUT', {'minimo_pacote': 2, 'limite_pacote': 2, 'valor_foto_extra': 12.99,
+                                    'tema_visual': 'escuro', 'cor_destaque': '#192837', 'proporcao_fotos': '2:3'})
+        preset = admin.request('/api/galeria-presets', 'POST', {'nome': 'Retratos', 'galeria_id': gid}, status=201)
+        isolated, iid = galeria('Outro ensaio', preset_id=preset['id'])
+        configured = admin.request(isolated)
+        assert (configured['tema_visual'], configured['minimo_pacote'], configured['proporcao_fotos']) == ('escuro', 2, '2:3')
+        assert configured['senha_galeria'] != admin.request(path)['senha_galeria']
+        admin.request('/api/galeria-presets', 'POST', {'nome': 'retratos', 'galeria_id': gid}, status=409)
+        admin.request(f"/api/galeria-presets/{preset['id']}", 'DELETE')
+        assert admin.request('/api/galeria-presets')['presets'] == []
+
+        picture = base64.b64encode(PNG).decode()
+        batch = {'fotos': [{'image': picture, 'filename': nome} for nome in ['João #1.PNG', 'A.2.png', 'file 3.png']]}
+        fotos = admin.request(path + '/fotos', 'POST', batch, status=201)['inseridas']
+        owner.request('/api/auth/login-cliente', 'POST', {'login': conta['email'], 'senha': conta['senha']})
+        code = admin.request(isolated)['senha_galeria']
+        outsider.request('/api/auth/acesso', 'POST', {'codigo': code})
+        def action(foto):
+            return f"{path}/fotos/{foto['id']}/status"
+
+        owner.request(action(fotos[0]), 'PUT', {'selecionada': True})
+        owner.request(path + '/enviar-selecao', 'POST', {}, status=409)
+        for foto in fotos[1:]:
+            choice = owner.request(action(foto), 'PUT', {'selecionada': True})
+        assert choice['extra'] == 1 and choice['status'] == 'extra'
+        promoted = owner.request(action(fotos[0]), 'PUT', {'selecionada': False})
+        assert promoted['statuses'][str(fotos[2]['id'])] == 'pacote' and promoted['extra'] == 0
+        owner.request(action(fotos[0]), 'PUT', {'selecionada': True})
+        comment = f"{path}/fotos/{fotos[0]['id']}/comentarios"
+        assert owner.request(comment, 'POST', {'texto': 'Ajustar o enquadramento'}, status=201)['comentario']['autor'] == 'Pessoa'
+        assert admin.request(comment)['comentarios'][0]['texto'] == 'Ajustar o enquadramento'
+        outsider.request(comment, status=404)
+        owner.request(path + '/enviar-selecao', 'POST', {'confirmar_extras': True, 'total_extras_centavos': 1298}, status=409)
+        enviado = owner.request(path + '/enviar-selecao', 'POST', {'confirmar_extras': True, 'total_extras_centavos': 1299})
+        assert enviado['total_extras_centavos'] == 1299
+        assert owner.request(path)['estado_cliente'] == 'Aguardando edição'
+        owner.request(comment, 'POST', {'texto': 'Após o bloqueio'}, status=403)
+        export = admin.request(path + '/selecionadas')
+        assert export['nomes_exatos'] == ['João #1.PNG', 'A.2.png', 'file 3.png']
+        assert {item['titulo'] for item in admin.request(path + '/atividades')} >= {'Comentário em foto', 'Seleção atualizada'}
+
+        livre, lid = galeria('Livre', cliente_id=uid)
+        admin.request(livre, 'PUT', {'modo_selecao': 'livre', 'limite_pacote': 1, 'permitir_extras': 0})
+        for foto in admin.request(livre + '/fotos', 'POST', batch, status=201)['inseridas']:
+            updated = owner.request(f"{livre}/fotos/{foto['id']}/status", 'PUT', {'selecionada': True})
+        assert (updated['pacote'], updated['extra']) == (3, 0)
+        assert owner.request(livre + '/enviar-selecao', 'POST', {})['pacote'] == 3
+        assert owner.request(f'/api/entrega/{lid}/zip', status=403)['ok'] is False
+
+
 def test_cadastro_cliente_vinculado():
     with studio() as client:
         admin, owner, visitor = client(), client(), client()
@@ -174,5 +256,6 @@ def test_cadastro_cliente_vinculado():
 if __name__ == '__main__':
     test_novas_funcionalidades()
     test_upload_assinado()
+    test_prova_profissional()
     test_cadastro_cliente_vinculado()
     print('test_novas_funcoes: OK')

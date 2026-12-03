@@ -379,6 +379,12 @@ def init_db(conn=None):
         versao_redes          INTEGER DEFAULT 1,
         agrupar_zip           INTEGER DEFAULT 1,
         prazo_download_dias   INTEGER DEFAULT 30,
+
+        modo_selecao          TEXT NOT NULL DEFAULT 'pacote',
+        minimo_pacote         INTEGER NOT NULL DEFAULT 0,
+        cor_destaque          TEXT NOT NULL DEFAULT '#74442f',
+        proporcao_fotos       TEXT NOT NULL DEFAULT '4:3',
+        pedido_extras_centavos INTEGER,
         download_liberado_em  TEXT,
         avisar_expirar        INTEGER DEFAULT 1,
         organizacao_fotos     TEXT DEFAULT 'Grade regular',
@@ -404,6 +410,7 @@ def init_db(conn=None):
         galeria_id         INTEGER NOT NULL,
         numero             TEXT NOT NULL,
         titulo             TEXT,
+        nome_arquivo TEXT,
         arquivo            TEXT NOT NULL,
         status             TEXT NOT NULL DEFAULT 'nao_selecionada'
                            CHECK(status IN ('pacote','extra','nao_selecionada')),
@@ -534,6 +541,24 @@ def init_db(conn=None):
     """)
 
 
+    cur.execute("""
+    CREATE TABLE IF NOT EXISTS foto_comentarios (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        foto_id INTEGER NOT NULL REFERENCES fotos(id) ON DELETE CASCADE,
+        autor TEXT NOT NULL,
+        texto TEXT NOT NULL,
+        criado_em TEXT NOT NULL
+    )
+    """)
+    cur.execute('CREATE INDEX IF NOT EXISTS idx_foto_comentarios_foto ON foto_comentarios(foto_id, id)')
+    cur.execute("""
+    CREATE TABLE IF NOT EXISTS galeria_presets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        nome TEXT UNIQUE NOT NULL,
+        configuracao TEXT NOT NULL
+    )
+    """)
+
     additions = {
         'usuarios': {'telefone': 'TEXT'},
         'galerias': {
@@ -545,6 +570,11 @@ def init_db(conn=None):
             'foto_capa': "TEXT DEFAULT 'assets/logo/logo.png'",
             'limite_pacote': 'INTEGER DEFAULT 10',
             'download_liberado_em': 'TEXT',
+            'modo_selecao': "TEXT NOT NULL DEFAULT 'pacote'",
+            'minimo_pacote': 'INTEGER NOT NULL DEFAULT 0',
+            'cor_destaque': "TEXT NOT NULL DEFAULT '#74442f'",
+            'proporcao_fotos': "TEXT NOT NULL DEFAULT '4:3'",
+            'pedido_extras_centavos': 'INTEGER',
         },
         'projetos': {
             'avatar_img': "TEXT DEFAULT 'assets/logo/logo.png'",
@@ -552,7 +582,7 @@ def init_db(conn=None):
             'sessoes': 'INTEGER DEFAULT 1',
             'prazo': "TEXT DEFAULT 'sem prazo'",
         },
-        'fotos': {'favoritada': 'INTEGER NOT NULL DEFAULT 0'},
+        'fotos': {'favoritada': 'INTEGER NOT NULL DEFAULT 0', 'nome_arquivo': 'TEXT'},
         'destinatarios': {'cliente_id': 'INTEGER REFERENCES usuarios(id) ON DELETE CASCADE'},
     }
     for table, columns in additions.items():

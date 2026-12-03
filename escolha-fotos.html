@@ -16,7 +16,7 @@
 
   <link rel="stylesheet" href="/styles.css">
 </head>
-<body class="studio-site studio-ui">
+<body class="studio-site studio-ui proof-page">
 
   <!-- Full-Width Fluid Wrapper -->
   <div class="site-wrapper" id="siteWrapper">
@@ -48,26 +48,19 @@
             </div>
           </div>
 
-          <section id="minhasGalerias" class="admin-card-panel studio-gallery-picker" aria-label="Minhas Galerias" hidden>
-            <label for="selectMinhaGaleria">Minhas Galerias</label>
-            <select id="selectMinhaGaleria" class="field-select"></select>
-            <p id="statusMinhaGaleria"></p>
+          <details id="minhasGalerias" class="studio-gallery-picker" hidden>
+            <summary>Minhas galerias <span id="totalMinhasGalerias"></span></summary>
+            <nav id="listaMinhasGalerias" class="proof-gallery-list" aria-label="Ensaios disponíveis"></nav>
+          </details>
+          <section id="capaProva" class="proof-cover" hidden>
+            <div class="proof-cover-copy">
+              <p id="statusMinhaGaleria" class="proof-cover-status"></p>
+              <h1>Escolha de fotos</h1>
+              <p id="mensagemCapaProva"></p>
+              <a href="#suasFotos" class="proof-cover-link">Ver fotos <span aria-hidden="true">↓</span></a>
+            </div>
+            <img alt="" hidden>
           </section>
-
-          <!-- Título Principal e Indicador de Passos -->
-          <div class="selection-title-row">
-            <div>
-              <h1 class="selection-main-title">Escolha os momentos que ficam.</h1>
-              <p class="selection-main-subtitle">
-                Marque suas favoritas para o pacote ou escolha como extras. Depois, revise as duas listas e envie sua seleção ao fotógrafo.
-              </p>
-            </div>
-
-            <div class="step-indicator-pills">
-              <button type="button" class="step-pill-active" id="pillPasso1" aria-pressed="true">1. Escolher</button>
-              <button type="button" class="step-pill-inactive" id="pillPasso2" aria-pressed="false">2. Revisar e enviar</button>
-            </div>
-          </div>
 
           <!-- Linha de 4 Cards de Métricas -->
           <div class="selection-metrics-grid">
@@ -85,22 +78,21 @@
             <div class="metric-card metric-highlight">
               <span class="metric-number">0</span>
               <div class="metric-info">
-                <span class="metric-label">Selecionadas no pacote</span>
+                <span class="metric-label">Selecionadas</span>
                 <span class="metric-sublabel">Fotos escolhidas</span>
               </div>
             </div>
 
             <!-- Card 3: Fotos restantes -->
-            <div class="metric-card">
+            <div class="metric-card proof-extras">
               <span class="metric-number">0</span>
               <div class="metric-info">
-                <span class="metric-label">Fotos restantes</span>
-                <span class="metric-sublabel">Ainda podem entrar no pacote</span>
+                <span class="metric-label">Valor total das extras</span>
               </div>
             </div>
 
             <!-- Card 4: Extras escolhidos -->
-            <div class="metric-card">
+            <div class="metric-card proof-extras">
               <span class="metric-number">0</span>
               <div class="metric-info">
                 <span class="metric-label">Extras escolhidos</span>
@@ -110,9 +102,7 @@
 
           </div>
 
-          <p class="disclaimer-caption" id="captionGaleriaCliente">
-            Selecione suas fotos favoritas para compor seu ensaio. Fotos marcadas como extras serão adicionadas ao seu resumo.
-          </p>
+          <p class="disclaimer-caption" id="captionGaleriaCliente"></p>
 
         </div>
       </section>
@@ -128,33 +118,32 @@
             <!-- Barra Superior: Abas e Ordenação -->
             <div class="photos-header-controls">
               <div class="photos-header-left">
-                <h2 class="photos-title">Suas fotos</h2>
+                <h2 class="photos-title" id="suasFotos" tabindex="-1">Suas fotos</h2>
                 
                 <div class="proofing-tabs-row" role="group" aria-label="Filtrar fotos">
                   <button type="button" class="tab-filter-btn active" data-filter="todas" aria-pressed="true">Todas</button>
-                  <button type="button" class="tab-filter-btn" data-filter="pacote" aria-pressed="false">Fotos do pacote</button>
-                  <button type="button" class="tab-filter-btn" data-filter="extra" aria-pressed="false">Fotos extras</button>
+                  <button type="button" class="tab-filter-btn" data-filter="selecionadas" aria-pressed="false">Selecionadas</button>
+                  <button type="button" class="tab-filter-btn proof-extras" data-filter="extra" aria-pressed="false">Fotos extras</button>
                   <button type="button" class="tab-filter-btn" data-filter="nao_selecionada" aria-pressed="false">Não selecionadas</button>
+                  <button type="button" class="tab-filter-btn" data-filter="comentarios" aria-pressed="false">Com comentários</button>
                 </div>
               </div>
 
-              <div class="order-selector">
-                <select id="selectOrdemFotosCliente" aria-label="Ordenar fotos">
-                  <option value="padrao">Ordem: número crescente</option>
-                  <option value="decrescente">Ordem: número decrescente</option>
-                  <option value="selecionadas">Ordem: selecionadas primeiro</option>
-                </select>
-              </div>
             </div>
 
-            <!-- Barra de Busca de Fotos -->
             <div class="photos-search-bar-row">
               <div class="photo-search-input-pill">
-                <span>🔍</span>
-                <input type="text" placeholder="Buscar pelo número da foto" aria-label="Buscar pelo número da foto">
+                <span aria-hidden="true">⌕</span>
+                <input type="search" placeholder="Buscar por número ou nome" aria-label="Buscar foto por número ou nome">
               </div>
-
-              <span class="hint-text">Use o ícone de ampliar para ver os detalhes.</span>
+              <div class="order-selector">
+                <select id="selectOrdemFotosCliente" aria-label="Ordenar fotos">
+                  <option value="padrao">Ordem da galeria</option>
+                  <option value="decrescente">Últimas primeiro</option>
+                  <option value="selecionadas">Selecionadas primeiro</option>
+                </select>
+                <button type="button" id="btnSlideshowProva" class="studio-btn" disabled>Slideshow</button>
+              </div>
             </div>
 
             <!-- Grade Dinâmica de Fotos com Proteção Anti-Cópia Alboom -->
@@ -167,7 +156,6 @@
             <!-- Rodapé da Grade -->
             <div class="grid-footer-meta">
               <span id="txtMetaExibidas" role="status">Fotos da sua galeria exclusiva</span>
-              <span>Proteção visual ativa com marca d'água oficial</span>
             </div>
 
           </div>
@@ -181,7 +169,7 @@
               <!-- Cabeçalho Escuro -->
               <div class="summary-card-header">
                 <span class="summary-tag">SUA SELEÇÃO</span>
-                <h3 class="summary-title">Um olhar final nas favoritas</h3>
+                <h3 class="summary-title">Resumo da seleção</h3>
                 <span class="summary-subtitle">Carregando a seleção…</span>
               </div>
 
@@ -202,7 +190,7 @@
                 </div>
 
                 <!-- Bloco: Fotos Extras -->
-                <div>
+                <div class="proof-extras">
                   <div class="summary-section-row">
                     <span>Fotos extras</span>
                     <span class="badge-counter badge-extra">—</span>
@@ -221,46 +209,15 @@
                     Revise suas escolhas antes de enviar. O fotógrafo receberá as fotos do pacote e as extras separadamente.
                   </p>
                   
-                  <button type="button" class="btn-enviar-selecao" id="btnEnviarSelecao" onclick="window.iniciarModalEnviarSelecao()">
-                    <span>✈ Enviar seleção ao fotógrafo</span>
+                  <button type="button" class="btn-enviar-selecao" id="btnEnviarSelecao" disabled>
+                    Revisar seleção
                   </button>
 
-                  <p class="post-send-note">
-                    Depois do envio: revisão pelo fotógrafo e confirmação dos extras antes de finalizar.
-                  </p>
+                  <p class="post-send-note">Você poderá conferir as fotos antes de enviar.</p>
                 </div>
 
               </div>
 
-            </div>
-
-            <!-- Card de Legenda -->
-            <div class="legend-card">
-              <span class="legend-title">COMO IDENTIFICAR SUAS ESCOLHAS</span>
-              
-              <div class="legend-item">
-                <span class="legend-icon-badge sq-pacote">✓</span>
-                <div class="legend-text">
-                  <strong>No pacote</strong>
-                  <span id="legendTextPacote">Fotos incluídas no seu pacote</span>
-                </div>
-              </div>
-
-              <div class="legend-item">
-                <span class="legend-icon-badge sq-extra">+</span>
-                <div class="legend-text">
-                  <strong>Extra</strong>
-                  <span>À parte, para confirmar valores</span>
-                </div>
-              </div>
-
-              <div class="legend-item">
-                <span class="legend-icon-badge sq-empty"></span>
-                <div class="legend-text">
-                  <strong>Não selecionada</strong>
-                  <span>Não será enviada ao fotógrafo</span>
-                </div>
-              </div>
             </div>
 
           </aside>
@@ -270,14 +227,12 @@
     </main>
 
     <!-- Barra Fixa Inferior no Mobile para Acompanhar Seleção e Enviar -->
-    <div class="mobile-sticky-action-bar" id="mobileStickyActionBar">
+    <div class="mobile-sticky-action-bar" id="mobileStickyActionBar" hidden>
       <div>
         <div class="bar-info" id="mobileBarInfo">0 fotos escolhidas</div>
         <div class="bar-sub" id="mobileBarSub">Toque para revisar e enviar</div>
       </div>
-      <button type="button" class="bar-btn" onclick="window.iniciarModalEnviarSelecao()">
-        Enviar Seleção ✈
-      </button>
+      <button type="button" class="bar-btn" disabled>Revisar seleção</button>
     </div>
 
     <!-- Rodapé da Tela de Seleção -->

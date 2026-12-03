@@ -82,8 +82,10 @@ def studio():
 def test_suite():
     with studio() as client:
         admin, photographer, visitor = client(), client(), client()
-        for name in ('index', 'projetos', 'admin-login', 'admin', 'login', 'escolha-fotos'):
+        for name in ('index', 'projetos', 'admin-login', 'admin', 'login', 'escolha-fotos', 'entrega', 'galeria-config'):
             assert b'<!DOCTYPE html>' in visitor.request(f'/{name}.html')[:100]
+        assert b'escreverZipStudio' in visitor.request('/gallery-zip.js')
+        assert b'studio-proof-dialog' in visitor.request('/styles.css')
         css = visitor.request('/styles.css')
         assert all(selector in css for selector in (
             b'.kanban-columns-grid', b'.kanban-item-card', b'.watermark-overlay',
@@ -129,6 +131,23 @@ def test_suite():
         assert visitor.request('/api/site/fotos') == []
         login_foto = admin.request('/api/site/login-foto', 'POST', {'image': base64.b64encode(PNG).decode()})
         assert visitor.request('/api/site/login-foto')['url'] == login_foto['url']
+        assert visitor.request('/api/site/logo-info')['url']
+        admin.request('/api/site/textos', 'PUT', {'hero_titulo': 'Casa Da Foto'})
+        assert visitor.request('/api/site/textos')['hero_titulo'] == 'Casa Da Foto'
+        for position in ('top-left', 'center', 'top-right', 'bottom-left', 'repeat', 'bottom-right'):
+            watermark = admin.request('/api/site/marca-dagua', 'POST',
+                                      {'posicao': position, 'tamanho': 120, 'opacidade': 2})
+            assert watermark['posicao'] == position
+            assert watermark['tamanho'] == 95 and watermark['opacidade'] == 5
+            assert watermark['repeat'] == ('repeat' if position == 'repeat' else 'no-repeat')
+        assert visitor.request('/api/site/marca-dagua')['posicao'] == 'bottom-right'
+        visitor.request('/api/admin/error-log', status=401)
+        visitor.request('/api/log/error', 'POST', {'mensagem': 'Erro simulado no navegador', 'rota': '/admin.html'})
+        admin.request('/api/admin/error-log/test', 'POST')
+        assert {item['origem'] for item in admin.request('/api/admin/error-log')} == {'frontend', 'backend'}
+        assert admin.request('/api/admin/audit-log')
+        admin.request('/api/admin/error-log', 'DELETE')
+        assert not admin.request('/api/admin/error-log')
         admin.request(f"/api/admin/fotografos/{usuario['id']}", 'DELETE')
         photographer.request('/api/galerias', status=401)
 
