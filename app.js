@@ -2882,8 +2882,8 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
     const name = document.getElementById('novoProjCliente');
     const status = document.getElementById('novoProjClienteStatus');
     const submit = document.getElementById('btnSalvarNovoProjSubmit');
-    const updateName = () => {
-      name.value = select.selectedOptions[0]?.dataset.nome || '';
+    const updateName = event => {
+      if (select.value || event) name.value = select.selectedOptions[0]?.dataset.nome || '';
       name.readOnly = Boolean(select.value);
     };
     select.addEventListener('change', updateName);
@@ -2978,21 +2978,7 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
           }
         }
 
-        // Rola até o novo card criado para destacar visualmente com brilho dourado
-        if (d.projeto_id) {
-          setTimeout(() => {
-            const novoCard = document.querySelector(`[data-projeto-id="${d.projeto_id}"]`) || document.getElementById(`card-proj-${d.projeto_id}`);
-            if (novoCard) {
-              novoCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
-              novoCard.style.outline = '2px solid #C59B6D';
-              novoCard.style.boxShadow = '0 0 16px rgba(197, 155, 109, 0.6)';
-              setTimeout(() => {
-                novoCard.style.outline = '';
-                novoCard.style.boxShadow = '';
-              }, 3500);
-            }
-          }, 350);
-        }
+        document.querySelector(`#projectBoard [data-project-id="${Number(d.projeto_id)}"] .project-identity a`)?.focus();
       }
     } catch (err) {
       showToast(err.message, 'error');

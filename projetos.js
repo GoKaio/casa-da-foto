@@ -161,11 +161,17 @@ document.addEventListener('DOMContentLoaded', async () => {
       input.checked = checked.has(id);
       input.closest('[data-project-id]').classList.toggle('project-selected', input.checked);
     }
-    const all = board.querySelector('[data-action="select-all"]');
-    if (all) {
-      all.checked = visible.length > 0 && checked.size === visible.length;
-      all.indeterminate = checked.size > 0 && !all.checked;
+    for (const control of board.querySelectorAll('[data-action="select-all"]')) {
+      const group = selectionGroup(control);
+      const count = group.filter(project => checked.has(project.id)).length;
+      control.checked = group.length > 0 && count === group.length;
+      control.indeterminate = count > 0 && !control.checked;
     }
+  }
+
+  function selectionGroup(control) {
+    const key = control.dataset.selectStage;
+    return key ? visible.filter(project => stage(project) === key) : visible;
   }
 
   function render() {
@@ -193,7 +199,13 @@ document.addEventListener('DOMContentLoaded', async () => {
           ${columns.map(([key, label]) => {
             const cards = visible.filter(project => stage(project) === key);
             return `<section class="project-column" data-drop-stage="${key}" aria-label="${label}">
-              <div class="project-column-title"><h2 class="project-stage-label" data-stage="${key}">${label}</h2><span>${cards.length}</span></div>
+              <div class="project-column-title">
+                <h2 class="project-stage-label" data-stage="${key}">${label}</h2>
+                <div class="project-column-controls">
+                  <span>${cards.length}</span>
+                  ${cards.length ? `<input type="checkbox" data-action="select-all" data-select-stage="${key}" aria-label="Selecionar projetos da etapa ${label}">` : ''}
+                </div>
+              </div>
               ${cards.length ? cards.map(renderCard).join('') : '<p class="project-lane-empty">Nenhum projeto</p>'}
             </section>`;
           }).join('')}
@@ -319,8 +331,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   board.addEventListener('change', event => {
     const action = event.target.dataset.action;
     if (action === 'select-all') {
-      checked.clear();
-      if (event.target.checked) for (const project of visible) checked.add(project.id);
+      for (const project of selectionGroup(event.target)) {
+        if (event.target.checked) checked.add(project.id);
+        else checked.delete(project.id);
+      }
     } else if (action === 'select') {
       const id = Number(event.target.closest('[data-project-id]').dataset.projectId);
       if (event.target.checked) checked.add(id);

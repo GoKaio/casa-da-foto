@@ -6227,7 +6227,8 @@ html, body {
 .project-column-title { display: flex; align-items: center; justify-content: space-between; gap: .3rem; border-bottom: var(--control-border); padding: .38rem .2rem .65rem; font-size: var(--text-caption); color: var(--studio-muted); }
 .project-stage-label { --stage-mark: #a87d52; color: var(--studio-ink); display: inline-flex; align-items: center; gap: .35rem; margin: 0; font: 650 var(--text-compact)/1.3 var(--font-family); }
 .projects-page .project-column-title h2 { font: 700 .89rem/1.3 var(--font-family); letter-spacing: normal; }
-.project-column-title > span { padding: .2rem .4rem; background: var(--surface); border-radius: var(--radius-control); min-width: 1.5rem; text-align: center; }
+.project-column-controls { display: flex; align-items: center; gap: .4rem; }
+.project-column-controls span { padding: .2rem .4rem; background: var(--surface); border-radius: var(--radius-control); min-width: 1.5rem; text-align: center; }
 .project-stage-label::before { content: ''; flex: 0 0 .42rem; width: .42rem; height: .42rem; border-radius: 50%; background: var(--stage-mark); }
 .project-stage-label[data-stage="andamento"] { --stage-mark: #9a6b39; }
 .project-stage-label[data-stage="revisao"] { --stage-mark: #945b79; }
