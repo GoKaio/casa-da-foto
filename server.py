@@ -369,7 +369,11 @@ def gallery_scope(conn, user, galeria_id=None):
     if user['tipo'] == 'galeria':
         if galeria_id is not None and galeria_id != user['galeria_id']:
             return []
-        row = conn.execute(f'SELECT {columns}, g.senha_galeria FROM galerias g WHERE g.id = ?', (user['galeria_id'],)).fetchone()
+        row = conn.execute(f"""
+            SELECT {columns}, g.senha_galeria FROM galerias g
+            LEFT JOIN projetos p ON p.id = g.projeto_id
+            WHERE g.id = ? AND COALESCE(p.visibilidade, 'ativo') <> 'lixeira'
+        """, (user['galeria_id'],)).fetchone()
         if not row or code_digest(row['senha_galeria'] or '') != user['codigo_hash']:
             return []
         return [gallery_summary(row)]
@@ -381,8 +385,10 @@ def gallery_scope(conn, user, galeria_id=None):
         SELECT DISTINCT {columns}
         FROM galerias g JOIN destinatarios d ON d.galeria_id = g.id
         JOIN usuarios u ON u.id = ? AND u.tipo = 'cliente' AND u.ativo = 1
+        LEFT JOIN projetos p ON p.id = g.projeto_id
         WHERE (d.cliente_id = u.id OR (d.cliente_id IS NULL AND
-              (LOWER(d.email) = LOWER(u.email) OR LOWER(d.email) = LOWER(u.login)))) {only_gallery}
+              (LOWER(d.email) = LOWER(u.email) OR LOWER(d.email) = LOWER(u.login))))
+              AND COALESCE(p.visibilidade, 'ativo') <> 'lixeira' {only_gallery}
         ORDER BY g.id DESC
     ''', params).fetchall()]
 
@@ -550,7 +556,8 @@ def api_login_gallery():
             user = {'id': None, 'tipo': 'galeria', 'nome': rows[0]['nome'],
                     'galeria_id': rows[0]['id'], 'codigo_hash': code_digest(codigo)}
             galerias = gallery_scope(conn, user)
-            return start_session(user, galerias)
+            if galerias:
+                return start_session(user, galerias)
     finally:
         conn.close()
     return invalid_login()
@@ -714,13 +721,15 @@ def api_get_projetos():
         try:
             cur = conn.cursor()
             cur.execute("""
-            SELECT p.*, g.id as galeria_id,
+            SELECT p.*, g.id as galeria_id, g.nome as nome_projeto, g.prazo_selecao as prazo_galeria,
                    COALESCE(g.status_galeria, 'Aguardando seleção') as status_galeria,
                    COALESCE(g.selecao_bloqueada, 0) as selecao_bloqueada,
                    COALESCE(g.link_drive, '') as link_drive,
                    COALESCE(g.mensagem_acesso, '') as mensagem_acesso,
                    COALESCE(g.foto_capa, p.avatar_img, 'assets/logo/logo.png') as foto_capa,
-                   (SELECT COUNT(*) FROM fotos f WHERE f.galeria_id = g.id) as total_fotos
+                   (SELECT COUNT(*) FROM fotos f WHERE f.galeria_id = g.id) as total_fotos,
+                   (SELECT MAX(a.criado_em) FROM atividades a WHERE a.galeria_id = g.id
+                    AND a.titulo = 'Seleção enviada ao fotógrafo') as envio_selecao_em
             FROM projetos p
             LEFT JOIN galerias g ON g.projeto_id = p.id
             ORDER BY p.id ASC
@@ -864,23 +873,45 @@ def api_delete_galeria(galeria_id):
 
 
 @app.put('/api/projetos/<proj_id:int>')
-@rate_limit()
-def api_update_projeto(proj_id):
-    data = get_body()
-    novo_status = sanitize_str(data.get('status', ''), 20)
-    if not is_valid_status_projeto(novo_status):
-        return json_response({'error': 'Status inválido'}, 400)
-    conn = get_connection()
-    conn.execute("UPDATE projetos SET status = ? WHERE id = ?", (novo_status, proj_id))
-    conn.commit()
-    conn.close()
-    return json_response({'success': True, 'id': proj_id, 'status': novo_status})
-
-# Alias para compatibilidade
 @app.put('/api/projetos/<proj_id:int>/status')
 @rate_limit()
-def api_update_projeto_status(proj_id):
-    return api_update_projeto(proj_id)
+def api_update_projeto(proj_id):
+    novo_status = sanitize_str(get_body().get('status'), 20)
+    if not is_valid_status_projeto(novo_status):
+        return json_response({'error': 'Status inválido'}, 400)
+    update_project_batch([proj_id], 'status', novo_status)
+    return json_response({'success': True, 'id': proj_id, 'status': novo_status})
+
+
+@app.put('/api/projetos/lote')
+@rate_limit()
+def api_update_projetos_lote():
+    data = get_body()
+    ids = data.get('ids')
+    if not isinstance(ids, list) or not ids or any(type(id_) is not int or not 0 < id_ < 2**31 for id_ in ids):
+        return json_response({'error': 'Selecione projetos válidos.'}, 400)
+    fields = data.keys() - {'ids'}
+    if fields == {'status'} and is_valid_status_projeto(data['status']):
+        field = 'status'
+    elif fields == {'visibilidade'} and data['visibilidade'] in ('ativo', 'arquivado', 'lixeira'):
+        field = 'visibilidade'
+    else:
+        return json_response({'error': 'Ação inválida para os projetos.'}, 400)
+    update_project_batch(sorted(set(ids)), field, data[field])
+    return json_response({'success': True})
+
+
+def update_project_batch(ids, field, value):
+    with closing(get_connection()) as conn:
+        lock_galeria(conn)
+        for start in range(0, len(ids), 400):
+            batch = ids[start:start + 400]
+            placeholders = ','.join('?' for _ in batch)
+            found = conn.execute(f'SELECT id FROM projetos WHERE id IN ({placeholders}) ORDER BY id', batch).fetchall()
+            if len(found) != len(batch):
+                halt_json('Um dos projetos não está mais disponível.', 404)
+            conn.execute(f'UPDATE projetos SET {field}=? WHERE id IN ({placeholders})', [value, *batch])
+        conn.commit()
 
 @app.delete('/api/projetos/limpar-todos')
 @rate_limit()

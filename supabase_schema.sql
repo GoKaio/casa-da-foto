@@ -196,6 +196,9 @@ CREATE INDEX IF NOT EXISTS idx_site_fotos_cat ON site_fotos(categoria_nome);
 CREATE INDEX IF NOT EXISTS idx_audit_ip ON audit_log(ip);
 CREATE INDEX IF NOT EXISTS idx_error_log_criado ON error_log(criado_em);
 
+ALTER TABLE projetos ADD COLUMN IF NOT EXISTS visibilidade TEXT NOT NULL DEFAULT 'ativo'
+    CHECK (visibilidade IN ('ativo', 'arquivado', 'lixeira'));
+
 ALTER TABLE galerias ADD COLUMN IF NOT EXISTS modo_selecao TEXT NOT NULL DEFAULT 'pacote';
 ALTER TABLE galerias ADD COLUMN IF NOT EXISTS minimo_pacote INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE galerias ADD COLUMN IF NOT EXISTS cor_destaque TEXT NOT NULL DEFAULT '#74442f';

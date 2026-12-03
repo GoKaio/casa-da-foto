@@ -26,6 +26,19 @@ def test_novas_funcionalidades():
                               {'nome_cliente': pessoa['nome'], 'tipo_ensaio': 'Outro cliente'}, status=201)
         a, b, c = (item['galeria_id'] for item in (first, second, other))
         assert len({a, b, c}) == 3
+        first_project, second_project = first['projeto_id'], second['projeto_id']
+        batch = '/api/projetos/lote'
+        assert all(row['visibilidade'] == 'ativo' for row in admin.request('/api/projetos'))
+        admin.request(batch, 'PUT', {'ids': [first_project, second_project], 'status': 'revisao'})
+        admin.request(batch, 'PUT', {'ids': [first_project, second_project], 'visibilidade': 'arquivado'})
+        projects = {row['id']: row for row in admin.request('/api/projetos')}
+        assert all((projects[id_]['status'], projects[id_]['visibilidade']) == ('revisao', 'arquivado')
+                   for id_ in (first_project, second_project))
+        admin.request(batch, 'PUT', {'ids': [first_project, 999999], 'visibilidade': 'lixeira'}, status=404)
+        assert next(row for row in admin.request('/api/projetos') if row['id'] == first_project)['visibilidade'] == 'arquivado'
+        admin.request(batch, 'PUT', {'ids': [first_project], 'visibilidade': 'lixeira'})
+        admin.request(batch, 'PUT', {'ids': [first_project, second_project], 'visibilidade': 'ativo'})
+        assert len(admin.request('/api/galerias')) == 3
 
         route = lambda gid: f'/api/galeria/{gid}'
         vínculo = admin.request(route(a) + '/destinatarios', 'POST', {'cliente_id': cid}, status=201)
@@ -38,6 +51,7 @@ def test_novas_funcionalidades():
         assert {g['id'] for g in login['galerias']} == {a, b}
         assert login['user']['galeria_id'] in (a, b)
         assert {g['id'] for g in owner.request('/api/auth/galerias')['galerias']} == {a, b}
+        owner.request(batch, 'PUT', {'ids': [first_project], 'visibilidade': 'lixeira'}, status=403)
         assert owner.request(route(a))['pode_selecionar']
         portal_album = f'/api/portal/conta/album/{a}'
         assert owner.request(portal_album)['album']['protecao_captura']
@@ -52,6 +66,12 @@ def test_novas_funcionalidades():
         acesso = guest.request('/api/auth/acesso', 'POST', {'codigo': codigo})
         assert [g['id'] for g in acesso['galerias']] == [a]
         assert 'senha_galeria' not in guest.request(route(a))
+        admin.request(batch, 'PUT', {'ids': [first_project], 'visibilidade': 'lixeira'})
+        assert {g['id'] for g in owner.request('/api/auth/galerias')['galerias']} == {b}
+        guest.request(route(a), status=404)
+        visitor.request('/api/auth/acesso', 'POST', {'codigo': codigo}, status=401)
+        admin.request(batch, 'PUT', {'ids': [first_project], 'visibilidade': 'ativo'})
+        assert guest.request(route(a))['id'] == a
         guest.request(route(b), status=404)
         visitor.request('/api/auth/acesso', 'POST', {'codigo': str(a)}, status=401)
         assert admin.request(route(a) + '/upload-fotos/assinar', 'POST', {})['direto'] is False

@@ -577,6 +577,7 @@ def init_db(conn=None):
             'pedido_extras_centavos': 'INTEGER',
         },
         'projetos': {
+            'visibilidade': "TEXT NOT NULL DEFAULT 'ativo' CHECK (visibilidade IN ('ativo','arquivado','lixeira'))",
             'avatar_img': "TEXT DEFAULT 'assets/logo/logo.png'",
             'categoria_tag': "TEXT DEFAULT ''",
             'sessoes': 'INTEGER DEFAULT 1',
