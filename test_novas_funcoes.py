@@ -39,6 +39,11 @@ def test_novas_funcionalidades():
         assert login['user']['galeria_id'] in (a, b)
         assert {g['id'] for g in owner.request('/api/auth/galerias')['galerias']} == {a, b}
         assert owner.request(route(a))['pode_selecionar']
+        portal_album = f'/api/portal/conta/album/{a}'
+        assert owner.request(portal_album)['album']['protecao_captura']
+        admin.request(route(a), 'PUT', {'bloquear_clique': 0})
+        assert not owner.request(portal_album)['album']['protecao_captura']
+        admin.request(route(a), 'PUT', {'bloquear_clique': 1})
         owner.request(route(c), status=404)
         owner.request(f'/api/portal/conta/album/{c}', status=404)
         owner.request('/api/galerias', status=403)
@@ -111,6 +116,7 @@ def test_novas_funcionalidades():
         owner.request(f'/api/entrega/{a}/zip', status=403)
         assert owner.request(f'/api/entrega/{a}')['link_drive'] == ''
         admin.request(route(a), 'PUT', {'permitir_download': 1, 'status_galeria': 'Pronta para entrega'})
+        assert not owner.request(portal_album)['album']['protecao_captura']
         entrega = owner.request(f'/api/entrega/{a}')
         assert entrega['link_drive'] == link and entrega['download_disponivel']
         download = entrega['fotos'][0]['download_url']

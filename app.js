@@ -393,15 +393,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
 
 
-  if (isClient && document.querySelector('#selectionTop')) {
-    for (const event of ['contextmenu', 'dragstart']) {
-      document.addEventListener(event, e => {
-        if (window.galeriaDataCliente?.bloquear_clique && e.target.closest('img') &&
-            e.target.closest('#photosGrid, #appLightbox, #capaProva')) e.preventDefault();
-      });
-    }
-  }
-
   // ============================================================================
   // 3. TELA: ESCOLHA DE FOTOS (escolha-fotos.html)
   // ============================================================================
@@ -468,6 +459,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('mobileStickyActionBar').hidden = true;
   }
   if (gridFotos && activeProofId) {
+    const refreshCaptureProtection = window.AntiPrintProtection.init(() =>
+      window.galeriaDataCliente?.bloquear_clique && !window.galeriaDataCliente.entrega_liberada);
     let fotosGlobais = [];
     let totaisGaleria;
     const favoriteFilter = document.createElement('button');
@@ -497,6 +490,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const data = await resFotos.json();
         const galData = await resGal.json();
         window.galeriaDataCliente = galData;
+        refreshCaptureProtection();
         fotosGlobais = data.fotos || [];
         window.fotosGlobaisCliente = fotosGlobais;
 
@@ -508,15 +502,16 @@ document.addEventListener('DOMContentLoaded', async () => {
         document.body.style.setProperty('--proof-aspect', ['4:3', '3:2', '1:1', '2:3'].includes(galData.proporcao_fotos) ? galData.proporcao_fotos.replace(':', ' / ') : '4 / 3');
         document.body.dataset.proofSpacing = galData.espacamento || '';
         const cover = document.getElementById('capaProva');
+        const coverMedia = cover.querySelector('.proof-cover-media');
         const coverImage = cover.querySelector('img');
         coverImage.onerror = () => {
-          coverImage.hidden = true;
+          coverMedia.hidden = true;
           cover.classList.remove('proof-cover-with-image');
         };
         const source = galData.foto_capa?.includes('assets/logo/logo.png') ? '' : galData.foto_capa;
         const coverUrl = source || fotosGlobais[0]?.arquivo;
         if (coverUrl) coverImage.src = coverUrl;
-        coverImage.hidden = !coverUrl;
+        coverMedia.hidden = !coverUrl;
         cover.classList.toggle('proof-cover-with-image', Boolean(coverUrl));
         cover.querySelector('h1').textContent = galData.nome;
         document.getElementById('statusMinhaGaleria').textContent = describeGallery(galData);
@@ -628,7 +623,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         return `
           <div class="proofing-card ${isPacote ? 'card-selected-pacote' : isExtra ? 'card-selected-extra' : ''}" data-id="${f.id}" data-status="${f.status}" data-numero="${escapeHtml(f.numero)}">
-            <div class="proofing-thumb-wrapper">
+            <div class="proofing-thumb-wrapper" data-protected-photo>
               <img src="${escapeHtml(f.arquivo)}" alt="${escapeHtml(f.numero)}" onerror="this.onerror=null; this.src='/assets/logo/logo.png';" loading="lazy">
               <!-- Marca d'água oficial protetora -->
               <div class="watermark-overlay" title="Casa da Foto Studio - Marca d'água"></div>
@@ -3142,7 +3137,7 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
         </div>
         <div class="lightbox-image-stage">
           ${slides.length > 1 ? '<button type="button" class="lightbox-nav-btn prev-btn" data-lightbox-action="previous" aria-label="Foto anterior">‹</button>' : ''}
-          <div class="lightbox-img-wrapper"><img id="lightboxMainImg" alt=""><div class="watermark-overlay-large" aria-hidden="true"></div></div>
+          <div class="lightbox-img-wrapper"><div class="lightbox-photo-frame" data-protected-photo><img id="lightboxMainImg" alt=""><div class="watermark-overlay-large" aria-hidden="true"></div></div></div>
           ${slides.length > 1 ? '<button type="button" class="lightbox-nav-btn next-btn" data-lightbox-action="next" aria-label="Próxima foto">›</button>' : ''}
         </div>
         <div class="lightbox-bottom-actions lightbox-buttons-group">
@@ -3672,13 +3667,16 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
     const opener = document.activeElement;
     dialog.querySelector('ul').append(...[...pacotes, ...extras].map(foto => {
       const item = document.createElement('li');
+      const frame = document.createElement('span');
+      frame.setAttribute('data-protected-photo', '');
       const image = document.createElement('img');
       image.src = foto.arquivo;
       image.loading = 'lazy';
       image.alt = '';
       const name = document.createElement('span');
       name.textContent = `${foto.numero}${foto.status === 'extra' ? ' · Extra' : ''}`;
-      item.append(image, name);
+      frame.append(image);
+      item.append(frame, name);
       return item;
     }));
     dialog.querySelector('[data-review-close]').onclick = () => dialog.close();

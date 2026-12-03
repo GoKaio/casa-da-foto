@@ -60,11 +60,7 @@
 
   </main>
 
-  <script src="/anti-print.js"></script>
   <script>
-    // Inicializa proteção anti-cópia básica
-    AntiPrintProtection.init({ gallerySelector: '#portalContainer' });
-
     // Extrai o token da URL (/portal/:token)
     function getAccessToken() {
       const parts = window.location.pathname.split('/').filter(Boolean);

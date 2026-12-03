@@ -2770,17 +2770,19 @@ def portal_albums(conn, user):
         SELECT g.id, g.nome AS title, g.foto_capa AS cover_image_url, g.data_trabalho AS event_date,
                CASE WHEN g.modo_selecao = 'livre' THEN 0 ELSE g.limite_pacote END AS max_photos_included,
                g.modo_selecao, g.minimo_pacote, g.permitir_extras, g.confirmar_extras, g.valor_foto_extra,
+               g.bloquear_clique, g.permitir_download, g.status_galeria,
                CASE WHEN g.selecao_bloqueada = 1 THEN 'concluido' ELSE 'em_selecao' END AS status,
                (SELECT COUNT(*) FROM fotos f WHERE f.galeria_id=g.id) AS total_photos,
                (SELECT COUNT(*) FROM fotos f WHERE f.galeria_id=g.id
                 AND f.status IN ('pacote', 'extra')) AS selected_photos
         FROM galerias g {where} ORDER BY g.id DESC
     """, params).fetchall()]
-    if scope:
-        for album in albums:
+    for album in albums:
+        album['protecao_captura'] = bool(album.pop('bloquear_clique')) and not download_enabled(album)
+        del album['permitir_download'], album['status_galeria']
+        if scope:
             album['cover_image_url'] = proof_cover(conn, album['id'], album['cover_image_url'])
-        return albums
-    return resolve_assets(albums, 'cover_image_url')
+    return albums if scope else resolve_assets(albums, 'cover_image_url')
 
 
 @app.get('/api/portal/<token>')

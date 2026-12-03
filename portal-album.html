@@ -90,7 +90,7 @@
   <!-- 4. Modal de Zoom em Alta Definição com Camadas de Proteção -->
   <div class="zoom-modal" id="zoomModal" role="dialog" aria-modal="true" aria-label="Foto ampliada">
     <button class="btn-close-zoom" onclick="closeZoomModal()" aria-label="Fechar">&times;</button>
-    <div class="zoom-content-wrapper">
+    <div class="zoom-content-wrapper" data-protected-photo>
       <img id="zoomImage" src="" alt="Foto ampliada protegida" class="protected-img">
       <!-- Escudo transparente sobreposto no modal de zoom -->
       <div class="zoom-shield-layer" onclick="closeZoomModal()"></div>
@@ -104,15 +104,10 @@
   <!-- Scripts -->
   <script src="/anti-print.js"></script>
   <script>
-    // Inicializa MÓDULO 3: Camadas de Dissuasão Anti-Print
-    AntiPrintProtection.init({
-      gallerySelector: '#galleryContainer',
-      modalSelector: '#zoomModal'
-    });
-
     let currentToken = '';
     let currentAlbumId = '';
     let albumData = null;
+    const refreshCaptureProtection = window.AntiPrintProtection.init(() => albumData?.protecao_captura);
     let photosList = [];
     let maxIncluded = 20;
     const pendingPhotos = new Set();
@@ -166,6 +161,7 @@
         }
 
         albumData = data.album;
+        refreshCaptureProtection();
         photosList = data.photos || [];
         maxIncluded = albumData.max_photos_included ?? 20;
 
@@ -271,7 +267,7 @@
             </div>
 
             <!-- Camada de Imagem com Escudo Transparente (Shield Layer) & Marca d'Água -->
-            <div class="photo-wrapper" onclick="togglePhotoSelect(${photo.id})">
+            <div class="photo-wrapper" data-protected-photo onclick="togglePhotoSelect(${photo.id})">
               <img alt="" class="protected-img" loading="lazy">
               <!-- MÓDULO 3: Div transparente de escudo superior cobrindo a tag img -->
               <div class="photo-shield" title="Clique para selecionar"></div>
