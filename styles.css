@@ -6141,6 +6141,7 @@ html, body {
   background: var(--proof-panel);
   border: 1px solid var(--proof-border);
   border-radius: 1rem;
+  margin: auto;
   width: min(36rem, calc(100% - 1.25rem));
   max-height: calc(100dvh - 1.25rem);
   padding: clamp(.85rem, 3vw, 1.45rem);
@@ -6156,6 +6157,7 @@ html, body {
 .proof-review-totals { margin: 0; display: grid; gap: .4rem; }
 .proof-review-totals div { display: flex; justify-content: space-between; gap: .5rem; }
 .proof-review-totals dd { margin: 0; font-weight: 700; }
+.studio-proof-dialog .studio-btn-primary { background: var(--studio-ink); color: var(--studio-paper); }
 .studio-lightbox-dialog { border: 0; margin: 0; width: 100%; max-width: none; height: 100dvh; max-height: none; }
 .studio-lightbox-dialog:not([open]) { display: none; }
 .studio-lightbox-dialog .lightbox-container { max-height: 100%; padding-block: .25rem; }

@@ -3630,11 +3630,11 @@ Qualquer dúvida estamos à sua total disposição! 🤍`;
         <label class="field-label">Mensagem ao estúdio (opcional)
           <textarea name="observacoes" class="field-textarea" rows="3" maxlength="500"></textarea>
         </label>
-        ${confirmar ? `<label><input name="confirmar" type="checkbox" required> Aprovo o pedido de ${extras.length} foto(s) extra(s) por ${formatoReais(centavos)}.</label>` : ''}
+        ${confirmar ? `<label><input name="confirmar" type="checkbox" required> Aprovo o pedido de ${extras.length} ${extras.length === 1 ? 'foto extra' : 'fotos extras'} por ${formatoReais(centavos)}.</label>` : ''}
         <p>Depois do envio, o estúdio pode reabrir a seleção para ajustes.</p>
         <p role="status" class="proof-form-status"></p>
         <div class="proof-actions"><button type="button" class="studio-btn" data-review-close>Continuar escolhendo</button>
-          <button type="submit" class="studio-btn">Enviar seleção</button></div>
+          <button type="submit" class="studio-btn studio-btn-primary">Enviar seleção</button></div>
       </form>`;
     const form = dialog.querySelector('form');
     const opener = document.activeElement;
