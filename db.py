@@ -622,6 +622,11 @@ def init_db(conn=None):
     cur.execute("CREATE INDEX IF NOT EXISTS idx_destinatarios_galeria ON destinatarios(galeria_id)")
     cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_destinatarios_cliente_galeria ON destinatarios(cliente_id, galeria_id)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_usuarios_telefone ON usuarios(telefone)")
+    schema = Path(__file__).with_name('supabase_facial_gallery.sql').read_text(encoding='utf-8')
+    tables = schema.split('-- schema:begin', 1)[1].split('-- schema:end', 1)[0]
+    for statement in tables.replace('SERIAL PRIMARY KEY', 'INTEGER PRIMARY KEY AUTOINCREMENT').split(';'):
+        if statement.strip():
+            cur.execute(statement)
     conn.commit()
 
 def get_site_textos() -> dict:

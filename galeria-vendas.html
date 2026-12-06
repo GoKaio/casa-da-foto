@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Venda de fotos do evento | Casa da Foto Studio</title>
+  <link rel="icon" href="/assets/logo/logo.png"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/vitrine.css">
+  <script defer src="/app.js"></script><script defer src="/vitrine-admin.js"></script>
+</head>
+<body class="studio-site">
+  <header class="studio-header"><div class="studio-wrap studio-header-inner">
+    <a class="studio-brand" href="/"><img src="/assets/logo/logo.png" width="54" height="54" alt=""><span>Casa da Foto Studio</span></a>
+    <nav class="studio-work-nav" aria-label="Área do estúdio"><a href="/projetos.html">Projetos</a><a href="/clientes.html">Clientes</a></nav>
+  </div></header>
+  <main class="studio-wrap vf" id="vf-admin">
+    <header class="vf-heading"><a href="/projetos.html">← Projetos</a><p class="studio-eyebrow">Venda de fotografias</p><h1>Loja do evento</h1></header>
+    <p data-message role="status">Carregando…</p>
+    <div data-panel hidden>
+      <section><h2>Publicação</h2><p data-state></p>
+        <div class="vf-actions"><a data-upload>Enviar fotos</a><button data-process>Processar fotos e agrupar rostos</button><button data-reload>Atualizar andamento</button></div>
+        <p>As fotos processadas recebem marca d’água. Ao publicar, os visitantes poderão ver as prévias e os grupos deste evento.</p>
+        <div class="vf-actions"><button data-publish></button><a data-shop hidden>Abrir loja pública ↗</a></div>
+      </section>
+      <section><h2>Opções de compra</h2><div data-products></div>
+        <form data-product><label>Produto<input name="nome" placeholder="Ex. Impressão 15 × 21 cm" required maxlength="100"></label>
+        <label>Preço em reais<input name="preco" required type="number" step="0.01" min="0.01" max="100000"></label><button>Adicionar opção</button></form>
+      </section>
+      <section><h2>Pessoas</h2><div data-people></div><form data-person-form><label>Novo grupo<input name="nome" required maxlength="100"></label><button>Criar grupo</button></form></section>
+      <section><h2>Conferir fotos</h2><div class="vf-grid" data-photos></div><div class="vf-actions"><button data-page="fotos" data-step="-30">Anteriores</button><button data-page="fotos" data-step="30">Próximas fotos</button></div></section>
+      <section><h2>Pedidos recebidos</h2><div data-orders></div><div class="vf-actions"><button data-page="pedidos" data-step="-20">Anteriores</button><button data-page="pedidos" data-step="20">Próximos pedidos</button></div></section>
+    </div>
+  </main>
+</body></html>

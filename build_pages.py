@@ -29,7 +29,8 @@ def build_static():
     if dist.resolve() != dist:
         raise ValueError("dist deve ser uma pasta do projeto")
     dist.mkdir(exist_ok=True)
-    filenames = ("styles.css", "portal.css", "app.js", "clientes.js", "projetos.js", "anti-print.js", "gallery-zip.js", "favicon.ico")
+    filenames = ("styles.css", "portal.css", "vitrine.css", "app.js", "clientes.js", "projetos.js",
+                 "vitrine.js", "vitrine-admin.js", "anti-print.js", "gallery-zip.js", "favicon.ico")
     sources = sorted(ROOT.glob("*.html")) + [ROOT / name for name in filenames]
     for folder in ("images", "logo"):
         sources.extend(

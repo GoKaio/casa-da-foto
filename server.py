@@ -280,6 +280,8 @@ def before_request_hook():
 
     if path.startswith('/api/auth/') or path == '/api/log/error':
         return
+    if path == '/api/vitrine' or (request.method == 'GET' and re.fullmatch(r'/api/vitrine-previa/\d+/\d+', path)):
+        return
     if request.method == 'POST' and path in ('/api/contato', '/api/site/contato'):
         return
     if request.method in ('GET', 'HEAD') and path in PUBLIC_READS:
@@ -2894,9 +2896,14 @@ def serve_portal_entry(token):
 def serve_portal_album(token, album_id):
     return static_file('portal-album.html', root=BASE_DIR)
 
-@app.route('/public/<filepath:path>')
-def serve_public_assets(filepath):
-    return static_file(filepath, root=BASE_DIR)
+@app.route('/public/css/portal.css')
+def serve_portal_css():
+    return static_file('portal.css', root=BASE_DIR)
+
+
+@app.route('/public/js/anti-print.js')
+def serve_portal_protection():
+    return static_file('anti-print.js', root=BASE_DIR)
 
 # ==============================================================================
 # 9. ARQUIVOS ESTÁTICOS (com proteções de segurança)
@@ -2934,7 +2941,7 @@ def serve_static(filepath):
         abort(404, 'API não encontrada')
 
     # Previne Path Traversal
-    if '..' in filepath or filepath.startswith('/') or filepath.startswith('\\'):
+    if '..' in filepath or '\\' in filepath or filepath.startswith('/') or any(part.startswith('.') for part in filepath.split('/')):
         abort(403, 'Acesso negado')
 
     # Bloqueia acesso a arquivos sensíveis
@@ -2954,14 +2961,8 @@ def serve_static(filepath):
     if ext.lower() not in ALLOWED_EXTENSIONS:
         abort(403, 'Tipo de arquivo não permitido')
 
-    if filepath.startswith('uploads/'):
-        fname = filepath[len('uploads/'):]
-        if os.path.exists(os.path.join(UPLOAD_DIR, fname)):
-            return static_file(fname, root=UPLOAD_DIR)
-        # Fallback gracioso para containers efêmeros da Vercel: serve o logo do estúdio evitando ícone quebrado
-        logo_path = os.path.join(BASE_DIR, 'assets', 'logo', 'logo.png')
-        if os.path.exists(logo_path):
-            return static_file('logo.png', root=os.path.join(BASE_DIR, 'assets', 'logo'))
+    if '/' in filepath and not filepath.startswith(('assets/images/', 'assets/logo/')):
+        abort(404)
 
     return static_file(filepath, root=BASE_DIR)
 
@@ -2985,6 +2986,11 @@ def error_handler_500(err):
     log_error('backend', str(error or 'Erro interno'), str(err.traceback or ''), request.path)
     return json_response({'error': 'Ocorreu um erro interno no servidor.'}, 500)
 
+
+import sys
+from facial_admin import register as register_shop
+
+register_shop(sys.modules[__name__])
 
 if __name__ == '__main__':
     from socketserver import ThreadingMixIn

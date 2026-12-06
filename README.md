@@ -38,3 +38,35 @@ python build_pages.py --vercel
 ```
 
 As duas suítes Python usam bancos SQLite temporários e exercitam o mesmo ponto de entrada WSGI usado na Vercel.
+
+## Loja de fotografias de eventos
+
+A página `/eventos.html` lista os eventos publicados. Em **Projetos → Configurações da galeria → Loja do evento**, o fotógrafo envia fotos pela aba Fotos, cadastra produtos com preços em reais e solicita **Processar fotos e agrupar rostos**. Para vender digitais em resolução original, desmarque **Economizar espaço** durante o upload. O arquivo enviado é o que o estúdio conserva para a entrega.
+
+O worker gera JPEGs de prova de até 1.440 px, grava a marca diagonal nos pixels e associa cada foto a zero, uma ou várias pessoas. Trabalha apenas com originais privados enviados pelo fluxo de galeria. Fotos antigas em URLs públicas precisam ser reenviadas por esse fluxo. Confira o andamento, revise os grupos e clique em **Publicar evento no site**. O nome da galeria e os nomes dos grupos publicados ficam visíveis a qualquer visitante. Use o recurso em eventos autorizados para exposição e agrupamento. **Retirar do site** fecha o catálogo e os novos pedidos. Links assinados de prévias já emitidos duram até uma hora.
+
+No painel, **Pessoas** permite criar e renomear grupos. **Conferir fotos → Alterar pessoas** corrige as associações individuais. Solicitar novo processamento prepara fotos novas e repete as que tiveram erro. As correções já salvas são preservadas. Embeddings são restritos ao servidor e comparados dentro do mesmo evento.
+
+O visitante escolhe uma opção por foto. O carrinho acompanha a navegação por pessoa e a atualização da aba. Ao confirmar, a loja confere as fotos e os preços no servidor e grava o pedido com os nomes de arquivo, os produtos e os preços daquele momento. O fotógrafo encontra esses dados e o contato em **Pedidos recebidos**, para combinar cobrança e entrega. O módulo registra encomendas para atendimento pelo estúdio.
+
+### Instalação no Supabase e na Vercel
+
+1. No SQL Editor do projeto Supabase aplique primeiro o esquema base, se ainda não estiver instalado, e depois execute [supabase_facial_gallery.sql](supabase_facial_gallery.sql). A migração é aditiva e pode ser repetida. As sete tabelas da loja têm RLS e acesso pelo papel de serviço. Galerias existentes começam fora da loja.
+2. Use no backend da Vercel e na máquina do worker o mesmo `SUPABASE_URL`, `SUPABASE_KEY` de serviço e `SUPABASE_PRIVATE_BUCKET` (padrão `casadafoto-galerias`, **privado**). Mantenha `SECRET_KEY` configurada na Vercel. Os visitantes recebem somente os JPEGs derivados da pasta `vitrine/`. Os originais continuam no bucket privado. Preserve as credenciais nas configurações de ambiente.
+3. Importe o repositório na Vercel ou publique na integração Git já vinculada. Use Node.js 24.x. O `vercel.json` encaminha o catálogo e o checkout em `/api/vitrine` à função Node nativa. As rotas de equipe, login e upload continuam na função Bottle. O build estático continua sendo `python3 build_pages.py --vercel`. Em Preview, abra `/eventos.html`, publique um evento de teste e confira o pedido pelo painel.
+4. No desenvolvimento local, use Node.js 24.x no PATH junto ao Python do site. O comando habitual `python server.py` serve os dois fluxos. Com as variáveis Supabase vazias, a loja usa o mesmo arquivo SQLite do servidor.
+
+### Worker de reconhecimento facial
+
+Em um computador ou serviço com disco persistente, a partir da raiz do projeto, instale as dependências e baixe os dois modelos. A máquina precisa de acesso ao banco e ao Storage do ambiente escolhido. Com SQLite, use os mesmos `DB_FILE` e `UPLOAD_DIR` do site.
+
+```sh
+python -m pip install -r requirements.txt
+python -m pip install opencv-python-headless
+python scripts/facial_worker.py --baixar-modelos
+python scripts/facial_worker.py --watch
+```
+
+O download verifica o SHA-256 dos modelos. Defina `FACE_MODEL_DIR` para guardá-los em uma pasta persistente. O modo contínuo consulta a fila a cada 30 segundos. Para executar uma única vez, rode `python scripts/facial_worker.py`. Para atender somente um evento já enfileirado, acrescente `--galeria ID`. Mantenha o worker ativo enquanto houver fotos para preparar. Modelos e bibliotecas de reconhecimento ficam fora das funções da Vercel. [Modelos e exemplos do OpenCV](https://docs.opencv.org/4.x/d0/dd4/tutorial_dnn_face.html)
+
+Para embutir a loja em outra página do site, inclua `styles.css`, `vitrine.css`, o script diferido `vitrine.js` e `<casa-vitrine evento="42"></casa-vitrine>`, substituindo 42 pelo ID do evento publicado. Sem o atributo, o componente lê `?evento=` ou mostra o índice de eventos. Execute `python test_vitrine.py` para verificar publicação, isolamento dos originais, filtros, correções manuais, preços e reenvio de pedidos em SQLite temporário.

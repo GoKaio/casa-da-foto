@@ -4,6 +4,7 @@ src/
 node_modules/
 .agents/
 .wrangler/
+.tmp/
 scripts/
 schema.sql
 *.db

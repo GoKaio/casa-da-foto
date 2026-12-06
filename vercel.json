@@ -5,14 +5,14 @@
   "outputDirectory": "dist",
   "functions": {
     "api/index.py": {
-      "includeFiles": "{server,db,supabase_client}.py",
+      "includeFiles": "{server.py,db.py,supabase_client.py,facial_admin.py,supabase_facial_gallery.sql}",
       "excludeFiles": "{assets,dist,uploads,tests}/**"
     }
   },
   "rewrites": [
     {
-      "source": "/api/:path*",
-      "destination": "/api/index?_studio_route=/api/:path*"
+      "source": "/api/:path((?!vitrine$).*)",
+      "destination": "/api/index?_studio_route=/api/:path"
     },
     {
       "source": "/uploads/:path*",

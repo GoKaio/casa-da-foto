@@ -986,6 +986,8 @@ document.addEventListener('DOMContentLoaded', async () => {
           const loginLink = document.getElementById('waLinkLateral');
           if (loginLink) loginLink.value = `${window.location.origin}/login-cliente.html?id=${data.id}`;
           const btnSidebarEntrega = document.getElementById('btnSidebarVerEntrega');
+          const lojaEvento = document.getElementById('lojaEvento');
+          if (lojaEvento) lojaEvento.href = `/galeria-vendas.html?id=${data.id}`;
           if (btnSidebarEntrega) {
             btnSidebarEntrega.href = `entrega.html?id=${galConfigId}`;
           }

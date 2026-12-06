@@ -75,13 +75,13 @@ def _object_path(filename, private):
     return f'{quote(get_storage_bucket(private), safe="")}/{quote(filename, safe="/")}'
 
 
-def upload_para_supabase_storage(file_bytes, filename, content_type=None, private=False):
+def upload_para_supabase_storage(file_bytes, filename, content_type=None, private=False, *, overwrite=False):
     if not is_supabase_configured():
         return None
     path = _object_path(filename, private)
     content_type = content_type or mimetypes.guess_type(filename)[0] or 'application/octet-stream'
     result = _request('POST', f'/storage/v1/object/{path}', data=file_bytes,
-                      headers={'Content-Type': content_type, 'x-upsert': 'false'})
+                      headers={'Content-Type': content_type, 'x-upsert': 'true' if overwrite else 'false'})
     _raise_for_error(result)
     if private:
         return PRIVATE_MARKER + filename
